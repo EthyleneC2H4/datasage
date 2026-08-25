@@ -137,3 +137,83 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 **v1.0 封版门禁（诚实口径）**：NVIDIA_API_KEY 配置 → 真模型 ON/OFF 双臂消融 +
 真语料标定扩容 → 评测集补至 30–50 题 → README 终版核对 → tag v1.0。此前不打 tag。
+
+## 8. 完成度总览（截至 commit `37086ee`，2026-08-25）
+
+**基线门禁**：94 tests 全绿（真内核/Docker 按环境自动启用）；`datasage demo` EXIT 0；
+ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
+
+| Phase | 完成度 | 关键实测产出 |
+|---|---|---|
+| A 真内核 | ✅ 100% | fake/real 可信集等价测试；error 断 cell 对齐；user_expressions 绑定协议 |
+| B Docker 池 | ✅ 100% | WARM p50 50–56ms / COLD 中位 210–295ms（Docker Desktop 28.5.1/macOS arm64）；无网络+只读隔离有测试 |
+| C 模型闭环 | ◐ ~70% | 受限 DSL 门禁 + Agent 全流水线 + 拒答重试闭环全部离线确定性达成；真模型消融待 key |
+| D DuckDB 下推 | ✅ 100% | 131MB 基准：pandas 1.05s/541MB vs duckdb 0.29s/126MB；结果走 TrustedValues 协议 |
+| E 评测+封版 | ◐ ~60% | 17 题评测集（gold 内核计算）+ 三件套报告；年份豁免 + 舍入容差两项校验器改进；30–50 题与 tag 待办 |
+| F 可选深化 | 未开工 | 多轮追问 / MCP server / gVisor / FastAPI |
+
+## 9. 待办与已知缺陷清单（诚实清单，供后续接手者按序领取）
+
+### 9.1 v1.0 封版阻塞项
+
+1. **真模型消融**（Phase C 尾巴）：`export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline`；
+   OFF 臂（仅 system prompt 约束）vs ON 臂（校验器硬门禁）双臂重跑，无论结果如实报告。
+2. **标定集从真模型语料扩容**：采集中文口语化表述新 case，维持 25/25 对称与双 0%。
+3. **评测集 17 → 30–50 题**：沿用 evalset.py 的「gold 由内核计算」纪律扩展。
+4. 以上完成后 README 终版核对 → `git tag v1.0`。
+
+### 9.2 已知缺陷与技术债（按影响排序）
+
+**架构层**
+1. **agent × real_kernel 未打通**：`GroundedAgent` 硬编码 `Session()`（FakeKernel），
+   无 provider 注入口；`bootstrap_namespace` 直接写 kernel.namespace 仅对替身有效——
+   真内核需要「装配 cell 执行」语义（由可信代码而非 LLM 代码预置 rows 等数据）。
+   这是真模型端到端闭环前的必修项。
+2. **派生链性能悬崖**：`_derive` 是 O(n^k) 组合枚举（k=max_combo=3），可信集 >20 变量
+   时显著变慢。改进方向：变量按量纲/数量级预筛、max_combo 暴露到 CLI/agent 配置。
+3. **派生链严格 ε × 渲染舍入的组合盲区**：模型若不把派生值落成变量而直接写
+   舍入形式（"占比 53.8%" 但 share 未入可信集），会被误拒。当前靠 planner prompt
+   强制赋值规避；根治需派生路径也接受 slack——先加标定 case 论证误报风险再改。
+4. **TrustedValues 只收 float**：非数值结论（TopN 城市名、趋势判断）无法入可信集，
+   答案只能含数值主张。协议扩展属 Phase F 议题（需重新论证可信源语义）。
+
+**校验器层**
+5. **年份豁免的相邻误拦**："2023 同比增长…"（年份后不紧跟「年」）仍被当主张拦截。
+   收窄口径是刻意取舍（bad-year-guard 钉死），真语料扩容时量化出现频率再决定放宽。
+6. **整数舍入容差 ±0.5 的理论攻击面**：整数声明差 ≤0.5 放行是诚实舍入的代价，
+   当前无实际风险但需在标定集保持守卫样本。
+
+**执行层**
+7. **Docker 容器回收不复位**：release 后容器内文件系统/exec 状态残留，跨任务污染
+   理论可行。改进：recycle 时 exec 清理工作目录，或按任务重建轻量容器。
+8. **route 行宽估算仍是启发式**（head 采样宽度×2 上界放大），未用真实字节分布校准。
+9. **run_pushdown 别名清洗粗糙**：分组键含特殊字符时 replace 不完备（当前 -/_ 处理）。
+
+**LLM 层**
+10. **NemotronClient 无重试/退避/限流处理**：免费端点 429/超时会硬失败。
+11. **answer prompt 列出全部可信变量**：多变量场景 prompt 膨胀 + 无关业务数字外泄面
+    （威胁模型边界 a 的缺口）；改进 = 按问题相关性筛选注入。
+12. **profile_summary 手工构造**：未接 `profiler.summary_for_prompt()` 自动管线
+    （cli ask 里是手写字符串）。
+13. **两套 episode 记录并存**：harness.EpisodeResult 与 agent.AgentResult 字段口径
+    不一致（rejected_once vs rejections 列表），统一后三件套报告才能覆盖 agent 臂。
+
+**工程层**
+14. **无 CI 门禁**：pytest/ruff 只在本地跑；建议最小 GitHub Actions（只跑离线路径，
+    `-m "not docker and not real_kernel"`）。
+15. **Docker 测试 ~34s 拖慢全套件**：marker 分层用法（`pytest -m "not docker"`）
+    未文档化到 README 测试区。
+16. **demo 六幕未更新**：未展示真内核等价性、下推、agent 拒答重试等新能力；
+    第①幕 assert 裸抛在 rich 输出下不友好。
+17. **ruff 规则集窄**（E/F/I/W）：安全敏感项目可评估启用 S（bandit）规则组。
+
+### 9.3 复验命令（接手者自检）
+
+```bash
+uv sync --all-extras && uv run pytest -q
+# 有 Docker daemon: 94 passed；无 Docker: 89 passed + 5 skipped（按设计降级）
+uv run datasage demo                              # EXIT 0，第④幕双 0%
+uv run datasage ask                               # 拒答→重试→放行记录，EXIT 0
+uv run python -c "from datasage.evalset import render_report; print(render_report())"
+cat docs/benchmark_duckdb.md docs/eval_report.md  # 实测数字出处
+```
