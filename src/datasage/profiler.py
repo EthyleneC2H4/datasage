@@ -95,25 +95,28 @@ def profile_records(name: str, records: list[dict]) -> TableProfile:
     """内存记录画像（如 cli ask 的 rows）：schema/基数/缺失率/head 全部机械推导。
 
     存在理由（ROADMAP §9.2-12）：prompt 画像摘要必须来自 profiler 单一来源，
-    手写字符串会随数据演化漂移。口径与 profile_csv 一致：值统一 str 化后推断，
-    None 视为缺失。
+    手写字符串会随数据演化漂移。口径与 profile_csv 一致：值统一 str 化后推断；
+    键缺席与 None 同等计缺失（分母恒为记录数）；head 全字符串化，与调用方
+    数据无别名。
     """
-    cols: dict[str, list[str]] = {}
-    for rec in records:
-        for k, v in rec.items():
-            cols.setdefault(k, []).append("" if v is None else str(v))
+
+    def _cell(v: object) -> str:
+        return "" if v is None else str(v)
+
+    keys = list(dict.fromkeys(k for rec in records for k in rec))
+    matrix = [{k: _cell(rec.get(k)) for k in keys} for rec in records]
     n = max(1, len(records))
     profiles = [
         ColumnProfile(
             name=k,
-            kind=_infer_kind(values),
-            cardinality=len({v for v in values if v != ""}),
-            missing_rate=sum(1 for v in values if v == "") / n,
+            kind=_infer_kind([row[k] for row in matrix]),
+            cardinality=len({row[k] for row in matrix if row[k] != ""}),
+            missing_rate=sum(1 for row in matrix if row[k] == "") / n,
         )
-        for k, values in cols.items()
+        for k in keys
     ]
     return TableProfile(path=name, rows=len(records), columns=profiles,
-                        head=[dict(r) for r in records[:3]])
+                        head=[dict(row) for row in matrix[:3]])
 
 
 def profile_csv_sampled(path: str | Path, sample_rows: int = 1000,

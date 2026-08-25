@@ -158,6 +158,32 @@ def test_seed_namespace_keeps_seeds_out_of_trusted():
     assert [m.type for m in msgs] == ["execute_result"]
 
 
+def test_seed_rejects_non_literal_values_before_execution():
+    """装配可信边界（评审 finding）：seed 值必须可 repr 字面量往返表示——
+    恶意 __repr__ 渲染成任意 Python 的情况在进内核前被拒，fake/real 同口径，
+    拒绝发生在任何执行之前（命名空间零污染）。"""
+    from datasage.kernel_capture import Session
+
+    class Evil:
+        def __repr__(self) -> str:
+            return "__import__('os').system('id')"
+
+    s = Session()
+    with pytest.raises(RuntimeError, match="装配"):
+        s.seed_namespace({"rows": ROWS, "evil": Evil()})
+    assert s.kernel.namespace == {}
+
+
+def test_seed_rejects_non_identifier_keys():
+    """键轴同理：非标识符键会在 real 上插值成可执行 Python 行——前置校验直接拒绝。"""
+    from datasage.kernel_capture import Session
+
+    s = Session()
+    with pytest.raises(RuntimeError, match="装配"):
+        s.seed_namespace({"rows\nos.system('id')": 1})
+    assert s.kernel.namespace == {}
+
+
 def test_agent_uses_injected_session():
     """注入的 session 被实际使用（执行发生在其上），而非每次 ask 新建。"""
     from datasage.kernel_capture import Session
@@ -167,3 +193,22 @@ def test_agent_uses_injected_session():
     res = agent.ask("总 GMV？", bootstrap_namespace={"rows": ROWS})
     assert res.ok
     assert session.trusted.values() == {"total": 1658.5}
+
+
+def test_injected_session_accumulates_across_asks():
+    """注入会话 = 多轮增量分析语义：可信集跨 ask 累积是刻意行为（Phase F 预研），
+    校验器看到的是同一会话内全部内核产物；默认无注入则每次新建、天然隔离。"""
+    from datasage.kernel_capture import Session
+
+    session = Session()
+    agent = _agent([f"```python\n{GOOD_CODE}```", GOOD_ANSWER,
+                    "```python\navg = total / len(rows)\n```",
+                    "均单 GMV 为 552.83 元。"], session=session)
+    r1 = agent.ask("总 GMV？", bootstrap_namespace={"rows": ROWS})
+    r2 = agent.ask("均单是多少？")            # 不再 seed，复用同一命名空间
+    assert r1.ok and r2.ok
+    assert r2.trusted_values == {"total": 1658.5, "avg": 1658.5 / 3}
+
+    fresh_agent = _agent([f"```python\n{GOOD_CODE}```", GOOD_ANSWER])
+    res = fresh_agent.ask("总 GMV？", bootstrap_namespace={"rows": ROWS})
+    assert res.trusted_values == {"total": 1658.5}   # 默认路径不携带历史

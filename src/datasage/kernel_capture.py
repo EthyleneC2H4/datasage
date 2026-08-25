@@ -176,17 +176,36 @@ class Session:
 
         seed 是调用方提供的输入数据，不是分析产出：两侧都不把 seed 登记进
         可信集——可信集只认会话执行产生的 execute_result。
+        前置校验（键=合法标识符、值=repr 字面量往返）是装配可信边界的结构性
+        执行而非约定：real 分支会把值插值成 Python 源码执行，非字面量值
+        （如自定义 __repr__ 返回任意代码的对象）等于绕过静态门禁注入内核。
+        校验对 fake 同样生效——契约统一，fake 早失败，杜绝「fake 能跑 real 炸」。
         - fake: 直接写入替身内核命名空间（其 dict 即内核状态）；
         - real: 合成装配 cell 执行。seed 属可信装配代码而非 LLM 生成物，
-          不经受限 DSL 白名单（与 pushdown 结果走等价协议登记同一立场）；
-          返回消息刻意丢弃——非 float 绑定在 real 上本就不入可信集
-          （parse_float_repr 为 None），float seed 随消息一并丢弃以保持
-          与 fake 完全同口径。
+          不经受限 DSL 白名单；返回消息刻意丢弃——非 float 绑定在 real 上
+          本就不入可信集（parse_float_repr 为 None），float seed 随消息一并
+          丢弃以保持与 fake 完全同口径。
         """
         if not namespace:
             return
+        for name, value in namespace.items():
+            if not name.isidentifier():
+                raise RuntimeError(f"seed 装配前置校验拒绝：变量名必须是合法标识符, got {name!r}")
+            try:
+                ast.literal_eval(repr(value))
+            except (ValueError, SyntaxError, MemoryError, RecursionError) as exc:
+                raise RuntimeError(
+                    f"seed 装配前置校验拒绝：{name!r} 的值必须可字面量表示"
+                    "（装配 cell 会按源码执行，防注入）"
+                ) from exc
         if self.provider == "fake":
             self.kernel.namespace.update(namespace)
             return
         lines = "\n".join(f"{name} = {value!r}" for name, value in namespace.items())
-        self.kernel.execute(lines)
+        msgs = self.kernel.execute(lines)
+        if any(m.type == "error" for m in msgs):
+            # 装配失败必须抛错而非静默半装配（seed 值须可字面量表示）
+            raise RuntimeError(
+                "seed 装配 cell 执行失败: "
+                f"{msgs[0].content.get('ename', '')}: {msgs[0].content.get('evalue', '')}"
+            )

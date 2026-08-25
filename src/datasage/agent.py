@@ -68,7 +68,9 @@ class GroundedAgent:
                  validator_on: bool = True,
                  session: Session | None = None) -> None:
         """session 注入口（§9.2-1）：缺省每次 ask 新建 fake Session（离线确定性
-        不变）；注入 Session(provider="real") 即切真内核端到端。"""
+        不变）；注入 Session(provider="real") 即切真内核端到端。注入的会话跨
+        ask 复用且可信集累积——这是多轮增量分析的刻意语义（Phase F 预研），
+        校验器看到的是同一会话内全部内核产物；需要隔离就每次新建传入。"""
         self.llm = llm
         self.profile_summary = profile_summary
         self.max_planner_retries = max_planner_retries
@@ -110,6 +112,8 @@ class GroundedAgent:
         raise RuntimeError("planner 重试耗尽：生成的代码始终无法通过门禁或执行")
 
     def ask(self, question: str, bootstrap_namespace: dict | None = None) -> AgentResult:
+        """bootstrap_namespace 经 Session.seed_namespace 装配：键须为合法标识符、
+        值须可字面量表示（seed_namespace 前置校验强制），且永不入可信集。"""
         session = self.session if self.session is not None else Session()
         if bootstrap_namespace:
             session.seed_namespace(bootstrap_namespace)

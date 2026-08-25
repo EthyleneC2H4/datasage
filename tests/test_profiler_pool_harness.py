@@ -67,6 +67,26 @@ def test_profile_records_mechanical_summary():
     assert "sample_head:" in text
 
 
+def test_profile_records_heterogeneous_keys_and_head_contract():
+    """异构键：键缺席与 None 都计缺失（分母恒为记录数）；head 全字符串化
+    （守 TableProfile.head 的 dict[str, str] 契约，且与调用方数据无别名）。"""
+    from datasage.profiler import profile_records
+
+    rows = [
+        {"city": "上海", "gmv": 299.5, "vip": True},
+        {"gmv": 159.0},                    # 缺 city/vip 键 → 均计缺失
+        {"city": "北京", "gmv": None},     # None → gmv 计缺失
+    ]
+    prof = profile_records("orders.csv", rows)
+    cols = {c.name: c for c in prof.columns}
+    assert abs(cols["city"].missing_rate - 1 / 3) < 1e-9
+    assert abs(cols["vip"].missing_rate - 2 / 3) < 1e-9   # 键缺席 = 缺失（分母=记录数）
+    assert abs(cols["gmv"].missing_rate - 1 / 3) < 1e-9
+    assert cols["vip"].kind == "str" and cols["vip"].cardinality == 1
+    assert all(isinstance(v, str) for row in prof.head for v in row.values())
+    assert cols["gmv"].cardinality == 2
+
+
 # ---- sandbox pool ----
 
 

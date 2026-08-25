@@ -75,3 +75,26 @@ def test_fake_real_agent_parity(real_session):
         assert res.ok and res.answer == GOOD_ANSWER
         assert res.trusted_values == {"total": 1658.5}
         assert "rows" not in res.trusted_values
+
+
+def test_real_float_seed_never_enters_trusted(real_session):
+    """★ 可信源边界钉死（real 半边）：float seed 若被误登记即违规。
+
+    list seed 本就永远入不了可信集（parse_float_repr 为 None），守不住回归——
+    必须用 float seed 钉死「装配 ≠ 登记」：tax_rate 可供分析代码引用，
+    但绝不进 TrustedValues。
+    """
+    real_session.seed_namespace({"rows": ROWS, "tax_rate": 0.13})
+    assert real_session.trusted.values() == {}
+    real_session.run("total = sum(r['gmv'] for r in rows)\n"
+                     "with_tax = total * (1 + tax_rate)\n")
+    assert real_session.trusted.values() == {
+        "total": 1658.5, "with_tax": 1658.5 * 1.13,
+    }
+
+
+def test_real_seed_assembly_error_fails_loudly(real_session):
+    """装配 cell 出错必须抛错而非静默半装配——不可信状态宁可失败不可含糊。"""
+    with pytest.raises(RuntimeError, match="装配"):
+        real_session.seed_namespace({"rows": ROWS, "bad": object()})
+    assert real_session.trusted.values() == {}

@@ -91,7 +91,7 @@ class NemotronClient(LLMBackend):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }).encode()
-        attempts = self.max_retries + 1
+        attempts = max(1, self.max_retries + 1)
         err: Exception | None = None
         for attempt in range(attempts):
             if attempt:
@@ -107,17 +107,22 @@ class NemotronClient(LLMBackend):
             )
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                    body = json.loads(resp.read().decode())
+                    raw = resp.read().decode()
+                content = json.loads(raw)["choices"][0]["message"]["content"]
+                if isinstance(content, str):
+                    return content
+                err = RuntimeError("Nemotron 响应体畸形：content 非字符串")
             except urllib.error.HTTPError as exc:
                 if exc.code != 429 and exc.code < 500:
                     raise RuntimeError(f"Nemotron 端点 HTTP {exc.code}") from exc
                 err = exc                               # 瞬态：退避后重试
-            except (urllib.error.URLError, TimeoutError) as exc:
+            except (urllib.error.URLError, TimeoutError,
+                    ConnectionError) as exc:            # 含 read() 中途的连接重置
                 err = exc
-            else:
-                return body["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, json.JSONDecodeError) as exc:
+                err = RuntimeError(f"Nemotron 响应体畸形（缺 choices/message 结构）: {exc}")
         raise RuntimeError(
-            f"Nemotron 端点连续 {attempts} 次瞬态失败（限流/超时/不可达），"
+            f"Nemotron 端点连续 {attempts} 次瞬态失败（限流/超时/不可达/响应体畸形），"
             f"已线性退避重试: {err}"
         ) from err
 

@@ -112,7 +112,7 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 ## 6. 新会话上手清单
 
-1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（107 tests / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
+1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 120 passed + 5 skipped / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
 2. 通读 `AGENTS.md` 架构不变量区与本文 §1–§2；
 3. `git log --oneline` + 本文勾选状态 ⇒ 定位当前 Phase；
 4. 从第一个未完成 Phase 开工（当前：Phase C 真模型消融，需 NVIDIA_API_KEY）；
@@ -134,10 +134,16 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 3. **cli ask 画像摘要接自动管线**（§9.2-12）：新增 `profiler.profile_records()`，
    手写摘要字符串删除（tests/test_cli.py 冒烟守卫）。
 4. **marker 分层文档化**（§9.2-15）：README 测试区补 `-m "not docker"` 用法。
+5. **对抗式评审加固**（12 raw → 6 confirmed 全落地）：seed 装配前置校验
+   （键=合法标识符、值=repr 字面量往返，双 provider 同口径早失败，防装配
+   cell 注入）+ real 分支装配失败响亮抛错 + llm 畸形 200 响应体纳入重试与
+   RuntimeError 契约 + `max_retries` 负值 clamp + `profile_records` 异构键
+   缺失口径矩阵化（键缺席/None 同计缺失）；注入会话跨 ask 累积语义以
+   docstring + 测试钉死；float seed 不入可信集在 real provider 侧补钉。
 
-验证：本批次相关套件 82 passed；`datasage demo` EXIT 0；ruff 通过（本批次文件）。
-注：工作区另有并行进行中的 DABstep 接入（dabstep.py / test_dabstep.py / cli dabstep-*），
-不属本批次，其勾选与提交由该批次自行负责。
+验证：全套件 120 passed + 5 skipped（无 Docker daemon，real_kernel 12 项在内）；
+`datasage demo` EXIT 0；ruff 全仓通过。
+注：并行进行的 DABstep 接入已另行提交（53c0201），不属本批次。
 
 **对本方案的修订**（执行中确认的改进）：
 1. **年份上下文改进从 E 提前为 C 的前置**——真模型答案必然带「2024 年」表述，
@@ -230,7 +236,7 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 
 ```bash
 uv sync --all-extras && uv run pytest -q
-# 有 Docker daemon: 107 passed；无 Docker: 102 passed + 5 skipped（按设计降级）
+# 无 Docker daemon: 120 passed + 5 skipped（按设计降级）；daemon 在场时另跑 5 个 docker 用例
 uv run datasage demo                              # EXIT 0，第④幕双 0%
 uv run datasage ask                               # 拒答→重试→放行记录，EXIT 0
 uv run python -c "from datasage.evalset import render_report; print(render_report())"
