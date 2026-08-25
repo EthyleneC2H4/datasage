@@ -81,6 +81,53 @@ def profile_csv(path: str | Path, sample_rows: int = 3) -> TableProfile:
     return TableProfile(path=str(path), rows=rows, columns=profiles, head=head)
 
 
+def count_rows_fast(path: str | Path, chunk_bytes: int = 1 << 20) -> int:
+    """二进制块扫换行符数行（不构造任何 Python 字符串对象，130MB ≈ 0.1s）。"""
+    with open(path, "rb") as f:
+        f.readline()                          # 跳过表头
+        n = 0
+        while chunk := f.read(chunk_bytes):
+            n += chunk.count(b"\n")
+    return n
+
+
+def profile_csv_sampled(path: str | Path, sample_rows: int = 1000,
+                        head_rows: int = 3) -> TableProfile:
+    """大表采样画像：schema/基数/缺失率基于头部 sample 估计，行数走快速字节扫描。
+
+    与全量 profile_csv 的口径差异（诚实标注）：cardinality 是样本内去重数、
+    missing_rate 是样本估计值。存在理由：>100MB 表全量驻留画像本身就会 OOM
+    （Phase D 基准实测 500 万行 Python 字符串 ≈ GB 级）——画像不应比数据更贵。
+    """
+    path = Path(path)
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        fieldnames = list(reader.fieldnames or [])
+        cols: dict[str, list[str]] = {name: [] for name in fieldnames}
+        head: list[dict[str, str]] = []
+        sampled = 0
+        for row in reader:
+            if sampled >= sample_rows:
+                break
+            for k, v in row.items():
+                cols[k].append(v)
+            if len(head) < head_rows:
+                head.append(dict(row))
+            sampled += 1
+    n = max(1, sampled)
+    profiles = [
+        ColumnProfile(
+            name=name,
+            kind=_infer_kind(values),
+            cardinality=len({v for v in values if v != ""}),
+            missing_rate=sum(1 for v in values if v == "") / n,
+        )
+        for name, values in cols.items()
+    ]
+    return TableProfile(path=str(path), rows=count_rows_fast(path),
+                        columns=profiles, head=head)
+
+
 @dataclass
 class RouteDecision:
     engine: str            # duckdb / pandas

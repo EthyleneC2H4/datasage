@@ -21,12 +21,17 @@ kernel = [
 sandbox = [
     "docker>=7.1",
 ]
+pushdown = [
+    "duckdb>=1.0",
+]
 
 [dependency-groups]
 dev = [
     "docker>=7.1",
+    "duckdb>=1.0",
     "ipykernel>=6.29",
     "jupyter-client>=8.6",
+    "pandas>=2.2",
     "pytest>=8.2",
     "ruff>=0.6",
 ]
