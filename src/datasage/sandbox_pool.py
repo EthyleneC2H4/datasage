@@ -1,7 +1,10 @@
 """容器热池 mini 版：预启动常驻沙箱 + 租约回收（冷启 2-4s → 热取 <300ms）。
 
 MVP 用确定性 FakeSandbox 替代 docker 容器（接口对齐 acquire/release），
-延迟数字为固定演示值——真 Docker/OrbStack 接入位在 W1，P50/P95 统计口径不变。
+延迟数字为固定演示值——真 Docker 接入见 docker_pool.py（Phase B）：
+真实测量 WARM p50≈50-56ms / COLD≈210-295ms（Docker Desktop 28.5.1 /
+macOS arm64，`sleep infinity` 容器 + 首次 exec 就绪口径），README 表格为准。
+本模块常量保留为离线演示值（测试断言依赖其确定性）。
 """
 
 from __future__ import annotations
