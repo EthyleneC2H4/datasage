@@ -151,5 +151,55 @@ def attribute() -> None:
         console.print(f"{name:10s} contrib={res.contributions} residual={res.residual:.2e}")
 
 
+@app.command()
+def ask(question: str = typer.Argument("总 GMV 是多少？"),
+        offline: bool = typer.Option(True, help="True=ScriptedLLM 离线确定性演示；"
+                                              "False=真模型（需 NVIDIA_API_KEY）")) -> None:
+    """Grounded Agent 端到端：问题 → 受限代码 → 内核执行 → 校验守门答案。"""
+    from .agent import GroundedAgent
+    from .llm import NemotronClient, ScriptedLLM
+
+    rows_ns = {
+        "rows": [
+            {"city": "上海", "gmv": 299.5},
+            {"city": "北京", "gmv": 159.0},
+            {"city": "上海", "gmv": 1200.0},
+        ]
+    }
+    profile = ("table: orders.csv rows=3\n"
+               "- city [str] distinct=2 missing=0.0%\n"
+               "- gmv [float] distinct=3 missing=0.0%")
+    code = "total = sum(r['gmv'] for r in rows)\n"
+    good_answer = "总 GMV 为 1658.5 元。"
+
+    if offline:
+        # 拒答→重试→放行的确定性记录（×1.07 美化第一次被拦，反馈原因后重试）
+        llm = ScriptedLLM([
+            f"```python\n{code}```",
+            "总 GMV 为 1774.6 元。",          # 1658.5 × 1.07 —— 幻觉注入
+            good_answer,
+        ])
+    else:
+        if not NemotronClient.available():
+            console.print(f"[red]缺少 {NemotronClient.__module__} 所需环境变量 "
+                          "NVIDIA_API_KEY[/red]（免费托管端点，禁止付费 API）")
+            raise typer.Exit(2)
+        llm = NemotronClient()
+
+    agent = GroundedAgent(llm, profile_summary=profile)
+    res = agent.ask(question, bootstrap_namespace=rows_ns)
+    console.rule("[bold]Grounded Agent 执行记录[/bold]")
+    console.print(f"问题: {question}")
+    console.print(f"[cyan]生成代码[/cyan]（受限子集静态门禁通过）:\n{res.code}")
+    for rej in res.rejections:
+        console.print(f"  [red]拒答[/red] {rej}")
+    console.print(f"轮次: answer={res.rounds}, planner={res.planner_attempts}")
+    console.print(f"可信集: {res.trusted_values}")
+    mark = "[green]✓ grounded[/green]" if res.ok else "[red]✗ 未通过校验[/red]"
+    console.print(f"{mark} 最终答案: {res.answer or '(空)'}")
+    if not res.ok:
+        raise typer.Exit(1)
+
+
 if __name__ == "__main__":
     app()

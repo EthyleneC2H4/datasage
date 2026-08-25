@@ -176,8 +176,8 @@ def measure_pool_latencies(size: int = 8, image: str = DEFAULT_IMAGE) -> dict:
     pool = DockerPool(size=size, image=image)
     try:
         leases = [pool.acquire() for _ in range(size)]
-        for l in leases:
-            l.release()
+        for lease in leases:
+            lease.release()
         return pool.stats()
     finally:
         pool.close()

@@ -12,6 +12,12 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 
+from datasage.profiler import (  # noqa: E402
+    count_rows_fast,
+    profile_csv,
+    profile_csv_sampled,
+    route,
+)
 from datasage.pushdown import (  # noqa: E402
     AggSpec,
     build_pushdown_sql,
@@ -19,7 +25,6 @@ from datasage.pushdown import (  # noqa: E402
     pushdown_to_trusted,
     run_pushdown,
 )
-from datasage.profiler import count_rows_fast, profile_csv, profile_csv_sampled, route
 
 SMALL_CSV = """order_id,city_id,qty,price,discount
 1,上海,2,100.0,0.10

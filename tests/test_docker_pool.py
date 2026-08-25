@@ -84,8 +84,8 @@ def test_stats_p50_p95_from_real_sequence():
     p = DockerPool(size=2)
     try:
         leases = [p.acquire() for _ in range(4)]
-        for l in leases:
-            l.release()
+        for lease in leases:
+            lease.release()
         s = p.stats()
         assert s["acquisitions"] >= 6          # 2 次 pre-spawn + 4 次 acquire
         assert s["p50_ms"] > 0 and s["p95_ms"] >= s["p50_ms"]

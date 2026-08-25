@@ -109,21 +109,14 @@ class FakeKernel:
         return msgs
 
     def _eval(self, expr: str) -> float:
+        from .restricted import validate_expression
+
         tree = ast.parse(expr, mode="eval")
-
-        class SafeArith(ast.NodeVisitor):
-            ALLOWED = (
-                ast.Expression, ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div,
-                ast.UnaryOp, ast.USub, ast.UAdd, ast.Load, ast.Name, ast.Constant,
-            )
-
-            def generic_visit(self, node):
-                if not isinstance(node, self.ALLOWED):
-                    raise ValueError(f"表达式含不允许的语法: {type(node).__name__}")
-                super().generic_visit(node)
-
-        SafeArith().visit(tree)
+        violations = validate_expression(tree)   # 白名单单一来源：restricted.py
+        if violations:
+            raise ValueError(violations[0])
         env: dict[str, object] = {"__builtins__": {}}
+        env.update({k: v for k, v in _SAFE_BUILTINS.items()})
         env.update(self.namespace)
 
         def _names(node, acc):
@@ -132,10 +125,24 @@ class FakeKernel:
                     acc.add(nd.id)
             return acc
 
-        for nm in _names(tree, set()):
+        # 推导式目标变量（for r in rows 的 r）由推导式自身作用域绑定，
+        # 不要求预定义——否则合法聚合子集代码会被误杀为 NameError。
+        bound: set[str] = set()
+        for nd in ast.walk(tree):
+            if isinstance(nd, ast.comprehension):
+                bound |= _names(nd.target, set())
+        for nm in _names(tree, set()) - bound:
             if nm not in env:
                 raise NameError(f"name '{nm}' is not defined")
         return float(eval(compile(tree, "<expr>", "eval"), env))  # noqa: S307
+
+
+# 受限子集的调用面（restricted.ALLOWED_CALLS）：内建实现注入求值环境，
+# 未定义名检查据此放行这些名字。
+_SAFE_BUILTINS: dict[str, object] = {
+    "sum": sum, "len": len, "min": min, "max": max,
+    "round": round, "abs": abs, "float": float, "int": int,
+}
 
 
 @dataclass

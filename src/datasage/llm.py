@@ -1,0 +1,101 @@
+"""LLM 接入层（Phase C）：NVIDIA 免费托管 Nemotron 端点 + 离线确定性替身。
+
+硬约束落地：
+- 免费红线：仅支持 NVIDIA 托管免费端点（OpenAI-compatible /chat/completions），
+  禁止一切付费 API；
+- key 只从环境变量 NVIDIA_API_KEY 读取，严禁写死或入库；
+- 零新依赖：urllib 标准库直连，不引入 openai SDK；
+- mock-first：ScriptedLLM 是离线确定性替身——按序回放预设响应，测试与
+  `datasage ask --offline` 演示全走它，无网络、无随机。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+NEMOTRON_BASE_URL = "https://integrate.api.nvidia.com/v1"
+DEFAULT_MODEL = "nvidia/llama-3.3-nemotron-super-49b-v1"
+API_KEY_ENV = "NVIDIA_API_KEY"
+
+
+@dataclass
+class ChatMessage:
+    role: str          # system / user / assistant
+    content: str
+
+
+class LLMBackend:
+    def chat(self, messages: list[ChatMessage], temperature: float = 0.2,
+             max_tokens: int = 1024) -> str:
+        raise NotImplementedError
+
+
+class ScriptedLLM(LLMBackend):
+    """离线确定性替身：按序回放预设响应，队列空则断言失败（测试可发现脚本不足）。"""
+
+    def __init__(self, responses: list[str]) -> None:
+        self.responses = list(responses)
+        self.calls: list[list[ChatMessage]] = []
+
+    def chat(self, messages: list[ChatMessage], temperature: float = 0.2,
+             max_tokens: int = 1024) -> str:
+        self.calls.append(messages)
+        if not self.responses:
+            raise AssertionError("ScriptedLLM 响应队列已耗尽")
+        return self.responses.pop(0)
+
+
+class NemotronClient(LLMBackend):
+    """NVIDIA 免费托管端点（OpenAI-compatible）。api_key 缺省从环境变量读取。"""
+
+    def __init__(self, model: str = DEFAULT_MODEL,
+                 base_url: str = NEMOTRON_BASE_URL,
+                 api_key: str | None = None, timeout_s: float = 60.0) -> None:
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key or os.environ.get(API_KEY_ENV, "")
+        self.timeout_s = timeout_s
+
+    @classmethod
+    def available(cls) -> bool:
+        return bool(os.environ.get(API_KEY_ENV))
+
+    def chat(self, messages: list[ChatMessage], temperature: float = 0.2,
+             max_tokens: int = 1024) -> str:
+        if not self.api_key:
+            raise RuntimeError(
+                f"缺少 API key：请设置环境变量 {API_KEY_ENV}"
+                "（NVIDIA 免费托管端点，本项目禁止付费 API）"
+            )
+        payload = json.dumps({
+            "model": self.model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }).encode()
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                body = json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Nemotron 端点 HTTP {exc.code}") from exc
+        return body["choices"][0]["message"]["content"]
+
+
+def make_backend(backend: str = "auto") -> LLMBackend:
+    """auto: 有 env key 走真端点，否则离线 ScriptedLLM 由调用方显式提供。"""
+    if backend == "nemotron" or (backend == "auto" and NemotronClient.available()):
+        return NemotronClient()
+    raise ValueError("offline 模式必须显式传入 ScriptedLLM（mock-first：不静默联网）")
