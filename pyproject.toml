@@ -13,8 +13,19 @@ dependencies = [
 [project.scripts]
 datasage = "datasage.cli:app"
 
+[project.optional-dependencies]
+kernel = [
+    "ipykernel>=6.29",
+    "jupyter-client>=8.6",
+]
+
 [dependency-groups]
-dev = ["pytest>=8.2", "ruff>=0.6"]
+dev = [
+    "ipykernel>=6.29",
+    "jupyter-client>=8.6",
+    "pytest>=8.2",
+    "ruff>=0.6",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -32,3 +43,7 @@ select = ["E", "F", "I", "W"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "real_kernel: requires jupyter_client + ipykernel (datasage[kernel] extra)",
+    "docker: requires a running Docker daemon",
+]

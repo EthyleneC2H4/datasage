@@ -140,10 +140,24 @@ class FakeKernel:
 
 @dataclass
 class Session:
-    """一次分析会话 = 内核 + 可信集（校验器的数据面）。"""
+    """一次分析会话 = 内核 + 可信集（校验器的数据面）。
 
-    kernel: FakeKernel = field(default_factory=FakeKernel)
+    provider="fake"（默认，离线确定性）/ "real"（jupyter_client 真内核，
+    需安装 datasage[kernel] extra）。测试全走 fake；real 与 fake 的可信集
+    口径由 test_real_kernel.py 等价性测试钉死。
+    """
+
+    provider: Literal["fake", "real"] = "fake"
     trusted: TrustedValues = field(default_factory=TrustedValues)
+    kernel: FakeKernel = field(init=False)
+
+    def __post_init__(self) -> None:
+        if self.provider == "real":
+            from .real_kernel import RealKernel
+
+            self.kernel = RealKernel()
+        else:
+            self.kernel = FakeKernel()
 
     def run(self, code: str) -> list[Msg]:
         msgs = self.kernel.execute(code)
