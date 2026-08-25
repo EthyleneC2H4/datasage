@@ -15,27 +15,31 @@
 4. DuckDB 下推实装 + >100MB 真文件基准（内存/耗时 vs pandas 对比表）；
 5. 30–50 题业务风评测集 + 三件套完整报告（exact-match / 幻觉数值率 / on/off 消融）。
 
-## 1. 当前状态快照（MVP，commit `3b9e8dc`，2026-08-25）
+## 1. 当前状态快照（2026-08-25，Phase A/B/D 完成 + C 离线闭环 + E-lite）
 
-43 个离线确定性测试全绿；`uv run datasage demo` 六幕 EXIT=0。
+94 个测试全绿（真内核/Docker 测试按环境自动启用）；`uv run datasage demo` EXIT=0。
 
 | 模块 | 内容 | 状态 |
 |---|---|---|
-| `kernel_capture.py` | ★ 内核代理：iopub 四类消息捕获；仅 execute_result 入 `TrustedValues`（stream 永不入）；FakeKernel = ast 白名单微型求值器 | ✅ |
-| `answer.py` | ★ 幻觉数值校验器：归一化协议 / 相对容差 ε=1e-6 / ≤3 值四则派生链审计 / `%` 双语义 | ✅ |
-| `calibration.py` | ★ 50 例自检标定集：误报率/漏报率双 0%（护栏自身可靠性有数字） | ✅ |
-| `attribution.py` | LMDI 加法分解（Σcᵢ=Y₁−Y₀ 无残差）/ Shapley 效率公理 / naive_sequential 顺序伪影对照 | ✅ |
-| `profiler.py` | stdlib csv 画像 + 大表路由决策（>100MB 估算 → DuckDB 下推位） | ✅ |
-| `sandbox_pool.py` | 容器热池 mini（FakeSandbox，WARM 180ms / COLD 2400ms 固定演示值） | ✅ |
-| `harness.py` | exact-match 免 LLM-judge + 幻觉数值率 + validator on/off 消融（OFF 臂 ×1.07 美化：exact match 0% vs ON 100%，幻觉数 1.00 vs 0.00） | ✅ |
+| `kernel_capture.py` | ★ 内核代理：iopub 四类消息捕获；仅 execute_result 入 `TrustedValues`；FakeKernel = 受限 DSL 微型求值器（白名单单一来源 restricted.py） | ✅ |
+| `real_kernel.py` | ★ jupyter_client 真内核：user_expressions 结构化变量绑定；error 断 cell 对齐（idle 后恢复轮询）；超时 interrupt→重启链 | ✅ |
+| `restricted.py` | ★ 受限分析子集单一来源：agent 静态门禁 = FakeKernel 强制执行 = 同一白名单；攻击面样本钉死 | ✅ |
+| `answer.py` | ★ 幻觉数值校验器：归一化协议 / 相对 ε + 显示精度舍入容差 / 派生链审计 / 年份上下文识别 | ✅ |
+| `calibration.py` | ★ 50 例自检标定集：误报率/漏报率双 0%（25/25 对称） | ✅ |
+| `attribution.py` | LMDI 加法分解 / Shapley 效率公理 / naive_sequential 顺序伪影对照 | ✅ |
+| `profiler.py` | stdlib csv 画像 + 大表路由 + profile_csv_sampled 采样画像（大表不全量驻留） | ✅ |
+| `pushdown.py` + `bench_duckdb.py` | DuckDB 下推实装：schema 机械翻译 SQL → execute_result 等价物入可信集；131MB 基准 pandas 1.05s/541MB vs duckdb 0.29s/126MB（docs/benchmark_duckdb.md） | ✅ |
+| `sandbox_pool.py` / `docker_pool.py` | Fake 池离线默认；Docker 热池实测 WARM p50≈50-56ms / COLD≈210-295ms（Docker Desktop 28.5.1/macOS arm64），无网络+只读挂载隔离有测试 | ✅ |
+| `llm.py` / `agent.py` | Nemotron 免费端点客户端（urllib 零依赖，key 仅环境变量）+ ScriptedLLM 替身；GroundedAgent 全门禁流水线；拒答带原因重试闭环（`datasage ask --offline` 确定性演示） | ✅ 离线闭环 |
+| `harness.py` / `evalset.py` | exact-match + 幻觉数值率 + on/off 消融；17 题业务风评测集 gold 由内核计算；docs/eval_report.md | ✅ |
 
 **已验证的招牌性质（不许退化）**：
 - 标定集 50 例双 0%（`test_calibration.py::test_validator_zero_false_rates_on_calibration`）——任何校验器改动先跑它；
-- stream 不入可信集（`test_kernel_capture.py::test_stream_is_not_trusted`）——本项目的存在理由，禁止任何「方便起见收进来」的改动；
-- 数字提取 ASCII 前置守卫：「Q2」/「v1.2」内数字不提取；已知局限=年份等裸数字上下文仍被当主张校验（改进项在 Phase E）;
-- 归因恒等式：LMDI Σcᵢ=Y₁−Y₀ 残差≈0；Shapley 效率公理；naive 的顺序伪影是对照组特性，不得「修复」。
+- stream 不入可信集（fake 与 real 内核各有测试钉死）——本项目的存在理由；
+- fake/real 可信集口径等价（GMV 代码双跑一致）；
+- 归因恒等式：LMDI Σcᵢ=Y₁−Y₀ 残差≈0；Shapley 效率公理；naive 的顺序伪影是对照组特性。
 
-**Mock 边界诚实清单**：FakeKernel（ast 白名单）、FakeSandbox（固定延迟）、无真实模型调用（harness 是脚本化 agent）、DuckDB 只做路由决策未实装。
+**Mock 边界诚实清单**：真模型消融待 NVIDIA_API_KEY（ScriptedLLM 已覆盖全部闭环机制）；Docker 测试无 daemon 自动 skip；gVisor/MCP 在 Phase F。
 
 ## 2. 硬约束（不可协商）
 
@@ -59,42 +63,45 @@
 
 ## 4. 各 Phase 详情
 
-### Phase A：jupyter_client 真内核接入（纯本地，立即开工）
-- [ ] 新增 `real_kernel.py`：KernelManager 启动 ipython 内核，iopub 消息流映射到现有 `Msg` 四类（stream/execute_result/error/display_data）
-- [ ] 变量绑定语义对齐：execute_result 的 `variable/value` 从 user_expressions 或 `_repr_json_` 协议取——设计取舍写入模块 docstring
-- [ ] 超时链：单 cell 超时 → interrupt → 仍无响应则 kill 重启内核（状态从 checkpoint 恢复的语义说明进 docstring）
-- [ ] Session 增加 provider 参数：fake（默认）/ real；测试全走 fake
-**DoD**：同一批 GMV 分析代码在 fake 与 real 双跑产出一致的可信集；pytest 默认路径不变绿；`TrustedValues.register_from` 一行未改。
-**风险**：ipython 消息细节（display_data 多模态、rich 输出）超出现有四类 → 允许新增第五类但必须显式不进可信集并加测试钉死。
+### Phase A：jupyter_client 真内核接入（纯本地，立即开工）✅ 2026-08-25
+- [x] 新增 `real_kernel.py`：KernelManager 启动 ipython 内核，iopub 消息流映射到现有 `Msg` 四类
+- [x] 变量绑定语义对齐：execute_result 的 `variable/value` 从 user_expressions 协议取——设计取舍写入模块 docstring
+- [x] 超时链：单 cell 超时 → interrupt → 仍无响应则 kill 重启内核（状态从 checkpoint 恢复的语义说明进 docstring）
+- [x] Session 增加 provider 参数：fake（默认）/ real；测试默认全走 fake
+**DoD 达成**：GMV 分析代码 fake 与 real 双跑可信集一致（等价性测试）；pytest 默认路径不变绿；`TrustedValues.register_from` 一行未改。
+**实现备注**：error 路径 ipykernel 不回传 user_expressions → idle 后补发纯 user_expressions 轮询恢复错误前绑定（忙窗口内请求会被 aborted，必须等 idle）；未命名表达式值刻意不入可信集。
 
-### Phase B：Docker 沙箱池
-- [ ] `docker_pool.py`：acquire/release 接口对齐 Lease 语义；容器预启动常驻 + 回收
-- [ ] WARM/COLD 延迟实测替换固定值（保留常量名，注释标注实测环境 OrbStack/Docker Desktop 版本）
-- [ ] 执行隔离验证：容器内无网络（可选 flag）/文件系统只读挂载 demo 数据
-- [ ] 无 Docker 环境（CI/他人机器）自动跳过并提示，测试不受影响
-**DoD**：p50/p95 统计来自真实 acquire 序列；README 延迟表格换实测数字并注明环境。
+### Phase B：Docker 沙箱池 ✅ 2026-08-25
+- [x] `docker_pool.py`：acquire/release 接口对齐 Lease 语义；容器预启动常驻 + 回收
+- [x] WARM/COLD 延迟实测替换固定值（保留常量名于 Fake 路径，实测环境 Docker Desktop 28.5.1/macOS arm64 注明）
+- [x] 执行隔离验证：容器内无网络（network_mode=none）/ demo 数据只读挂载（写失败有测试）
+- [x] 无 Docker 环境（CI/他人机器）自动跳过并提示，测试不受影响
+**DoD 达成**：p50/p95 统计来自真实 acquire 序列；README 延迟表格换实测数字并注明环境。
+**实测**：WARM p50 50–56ms / COLD 中位 210–295ms（口径：热取=健康确认 exec；冷=create+start+首次 exec 就绪）。
 
-### Phase C：真实模型闭环（本项目从「机制证明」变「产品 demo」的一步）
-- [ ] `agent.py`：planner prompt（输入=画像摘要+问题，输出=受限分析代码）+ answer 渲染 prompt（输入=变量名列表+问题，输出=模板答案）
-- [ ] **代码生成走受限子集校验**：生成代码先过 ast 白名单检查（复用 kernel_capture 思路）再执行——不可信代码永不直接入内核
-- [ ] answer 必须过 AnswerValidator；拒答→重试循环真实发生（retry 时把校验失败原因回传给模型）
-- [ ] on/off 消融在真模型上重跑：OFF 臂靠 system prompt「请勿修改数字」（祈祷组），ON 臂走校验器（架构组）——预期 ON 臂幻觉率显著低，无论结果如实报告
-- [ ] 标定集同步扩容：真模型答案语料里采样新 case（尤其中文口语化表述），维持双 0%
-**DoD**：端到端演示——自然语言问题 → 生成代码 → 内核执行 → grounded 答案；一次真实的拒答→重试→放行录屏/日志；消融对比表。
-**风险**：免费端点的代码生成质量不足 → 收窄任务域（聚合统计类）并在报告声明 scope；绝不放松校验器来「让 demo 好看」。
+### Phase C：真实模型闭环（本项目从「机制证明」变「产品 demo」的一步）◐ 离线闭环完成，真模型消融待 key
+- [x] `agent.py`：planner prompt（输入=画像摘要+问题，输出=受限分析代码）+ answer 渲染 prompt（输入=变量名列表+问题，输出=模板答案）
+- [x] **代码生成走受限子集校验**：`restricted.py` 单一来源白名单（禁 import/属性访问/lambda/f-string/循环语句；调用仅限 8 个安全内建），FakeKernel 强制执行同一份——不可信代码永不直接入内核（攻击面样本测试钉死）
+- [x] answer 必须过 AnswerValidator；拒答→重试循环真实发生（retry 时把未匹配数字与原因回传模型）
+- [x] on/off 消融机制在 ScriptedLLM 上可复现（OFF 臂幻觉数字畅通出答案）；`datasage ask --offline` 产出拒答→重试→放行确定性日志
+- [ ] **真模型消融重跑**：NVIDIA_API_KEY 配置后执行 OFF（祈祷组）vs ON（架构组）双臂 + 标定集从真模型语料扩容
+**DoD 部分**：离线端到端演示已达成（问题→门禁→执行→grounded 答案→拒答重试全链路测试）；真模型段待 key。
+**实现备注**：llm.py 用 urllib 直连 OpenAI-compatible 端点（零新依赖）；key 只读 NVIDIA_API_KEY 环境变量。
 
-### Phase D：DuckDB 下推实装
-- [ ] route 判定 duckdb 后真正走 SQL 下推：列裁剪 + 聚合下推生成（从画像 schema 机械翻译，不需要 NL→SQL）
-- [ ] 合成 >100MB CSV 基准：pandas 全量 vs duckdb 下推的峰值内存/耗时对比表
-- [ ] 结果仍走 TrustedValues 协议（SQL 查询结果以 execute_result 等价物登记）
-**DoD**：基准表入库 docs/；大文件路径与小文件路径在同一测试套件下确定性可测（小合成文件 + 参数化阈值）。
+### Phase D：DuckDB 下推实装 ✅ 2026-08-25
+- [x] route 判定 duckdb 后真正走 SQL 下推：列裁剪 + 聚合下推生成（从画像 schema 机械翻译，类型映射 int→BIGINT/float→DOUBLE；表达式标识符白名单校验，不需要 NL→SQL）
+- [x] 合成 >100MB CSV 基准：500 万行/131MB 确定性数据，pandas 全量 1.05s/541MB vs duckdb 下推 0.29s/126MB
+- [x] 结果仍走 TrustedValues 协议（SQL 查询结果以 execute_result 等价物登记）
+**DoD 达成**：基准表入库 docs/benchmark_duckdb.md；大文件路径与小文件路径在同一测试套件下确定性可测（小合成文件 + 参数化阈值）。
+**实现备注**：全量画像在大表上本身 GB 级驻留 → 新增 profile_csv_sampled/count_rows_fast 采样画像（基准公平性与大表可用性双收益）；duckdb 受控配置 threads=4 + memory_limit=512MB 脚注注明。
 
-### Phase E：评测集扩展 + 封版
-- [ ] 自建 30–50 题业务风评测集（GMV/留存/转化口径，gold 由 SQL/内核计算而非人工拍定）或接入 BIRD 子集
-- [ ] 年份等裸数字上下文的语义识别改进：先扩标定集 case 再改提取器，维持双 0%
-- [ ] 三件套完整报告页：exact-match / 幻觉数值率 / on/off 消融 + 归因组件示例
-- [ ] README 数字区换实测值；`git tag v1.0`
-**DoD**：评测集带生成脚本可复现；报告含所有招牌数字的最新实测版本。
+### Phase E：评测集扩展 + 封版 ◐ E-lite 完成，封版待真模型消融
+- [x] 自建业务风评测集：**17 题**（GMV/留存/转化口径，gold 由内核计算而非人工拍定），三件套报告 docs/eval_report.md（ON: exact 100%/幻觉 0.00；OFF: exact 0%/幻觉 1.00）；扩至 30–50 题待 v1.0 封版前
+- [x] 年份等裸数字上下文的语义识别改进：先扩标定集 case（跑出 16% 漏报证据）再改提取器，维持双 0%；收窄口径（紧跟「年」才豁免）由 bad-year-guard 守卫钉死
+- [x] 渲染精度舍入容差（rounding_slack）：模板 :.1%/:.2f 诚实舍入不再误拦；边界样本「24.06 vs 24.038 必拦」「650001 必拦」进标定集
+- [ ] 真模型消融报告页 + 标定集从真模型语料扩容
+- [ ] README 数字区终版核对；`git tag v1.0`（诚实门禁：真模型消融完成才打）
+**DoD 部分**：评测集带生成脚本可复现 ✅；报告含招牌数字最新实测值 ✅；v1.0 tag 未打（依赖上项）。
 
 ### Phase F：可选深化
 多轮对话式追问（同会话增量分析，可信集跨轮累积）；MCP server 化（把「grounded 提问」暴露为 MCP 工具）；gVisor 云主机沙箱验证；FastAPI 服务网关。
@@ -105,8 +112,28 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 ## 6. 新会话上手清单
 
-1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（43 tests / EXIT=0），重点看第④幕标定集表格的双 0%；
+1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（94 tests / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
 2. 通读 `AGENTS.md` 架构不变量区与本文 §1–§2；
 3. `git log --oneline` + 本文勾选状态 ⇒ 定位当前 Phase；
-4. 从第一个未完成 Phase 开工；涉及真实 API key 时向用户确认环境变量已配置；
+4. 从第一个未完成 Phase 开工（当前：Phase C 真模型消融，需 NVIDIA_API_KEY）；
 5. 收工：pytest 绿 → 更新本文勾选 → commit。
+
+## 7. 进度记录与方案修订（2026-08-25 执行批次）
+
+**已完成**：Phase A ✅ / B ✅ / D ✅ 全量 DoD；Phase C 离线闭环 + E-lite。
+
+**对本方案的修订**（执行中确认的改进）：
+1. **年份上下文改进从 E 提前为 C 的前置**——真模型答案必然带「2024 年」表述，
+   不修则真实闭环被误拦。按标定集纪律先加 case（跑出 16% 漏报证据）再改实现。
+2. **舍入容差是新发现的校验器缺陷**：模板 :.1%/:.2f 诚实舍入被严格 ε 误拦
+   （评测集 exact-match 因此只有 71%）。修复口径 = ±0.5·10^(-显示小数位)·单位，
+   由 good/bad-rounded 样本双向钉死。
+3. **新依赖一律 optional extras**（kernel/sandbox/pushdown），核心保持 typer/rich；
+   llm.py 用 urllib 直连避免 openai SDK。理由见各 commit message。
+4. **受限 DSL 抽独立模块 restricted.py**：静态门禁与替身强制执行共用一份白名单，
+   防两套规则漂移（原方案只说「复用 kernel_capture 思路」）。
+5. **采样画像 profile_csv_sampled**：全量画像在大表上 GB 级驻留（基准实测），
+   既污染基准公平性也违背大表初衷，属 Phase D 实装时必须解决的前置缺陷。
+
+**v1.0 封版门禁（诚实口径）**：NVIDIA_API_KEY 配置 → 真模型 ON/OFF 双臂消融 +
+真语料标定扩容 → 评测集补至 30–50 题 → README 终版核对 → tag v1.0。此前不打 tag。
