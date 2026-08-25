@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from datasage.answer import (
     AnswerValidator,
     candidate_values,
@@ -111,3 +113,32 @@ def test_year_shaped_number_without_year_suffix_is_validated(trusted):
 def test_year_suppression_does_not_hide_real_tampering(trusted):
     v = V.validate("2024 年总 GMV 为 1312500 元", trusted)
     assert not v.ok and v.unmatched == ["1312500"]
+
+
+# ---- 渲染精度舍入（诚实舍入≠幻觉；口径由标定集 good/bad-rounded 钉死） ----
+
+
+def test_rounding_slack_by_display_precision():
+    from datasage.answer import rounding_slack
+
+    assert rounding_slack("24.04") == pytest.approx(0.005)
+    assert rounding_slack("53.8%") == pytest.approx(0.0005)
+    assert rounding_slack("30%") == pytest.approx(0.005)
+    assert rounding_slack("650001") == pytest.approx(0.5)
+    assert rounding_slack("1.25e6") == 0.0
+    assert rounding_slack("$1,250,000.50") == pytest.approx(0.005)
+
+
+def test_honest_rounding_passes(trusted):
+    assert V.validate("客单价约 24.04 元", {"aov": 1_250_000 / 52_000}).ok
+
+
+def test_offby_one_cent_beyond_rounding_blocked(trusted):
+    """差 1 分超出 ±0.005：舍入容差不是篡改通行证。"""
+    v = V.validate("客单价约 24.06 元", {"aov": 1_250_000 / 52_000})
+    assert not v.ok
+
+
+def test_integer_claim_off_by_one_yuan_blocked(trusted):
+    v = V.validate("合计 650001", trusted)      # q1+q2=650000，±0.5 整数容差不放行
+    assert not v.ok

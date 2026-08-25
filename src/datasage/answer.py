@@ -86,6 +86,29 @@ def is_year_context(token: str, text: str, match_end: int) -> bool:
         bool(_YEAR_FOLLOW_RE.match(text, match_end))
 
 
+_DECIMALS_RE = re.compile(r"\.(\d+)")
+
+
+def rounding_slack(token: str) -> float:
+    """答案自身显示精度允许的舍入容差：±0.5·10^(-小数位)·单位。
+
+    '24.04 元' → 0.005；'53.8%' → 0.5·0.1/100=0.0005；'650001' → 0.5；
+    科学计数法无显示精度语义 → 0。设计动机：模板 :.1%/:.2f 的诚实舍入
+    不是幻觉——但容差由**答案自己声明的小数位**决定，篡改一个整数元
+    （±0.5 之外）仍然必拦，标定集 good-rounded-*/bad-rounded-guard-* 钉口径。
+    """
+    core = token.strip()
+    pct = core.endswith("%")
+    if pct:
+        core = core[:-1]
+    core = core.replace(",", "").strip()
+    if "e" in core.lower():
+        return 0.0
+    m = _DECIMALS_RE.search(core)
+    d = len(m.group(1)) if m else 0
+    return 0.5 * (10 ** -d) * (0.01 if pct else 1.0)
+
+
 @dataclass
 class Verdict:
     ok: bool
@@ -112,7 +135,9 @@ class AnswerValidator:
             if is_year_context(tok, answer_text, m.end()):
                 continue                  # 年份时间状语不参与数值校验
             cands = candidate_values(tok)
-            if any(self.close(c, v) for c in cands for v in vals):
+            slack = rounding_slack(tok)   # 显示精度舍入容差（诚实舍入≠幻觉）
+            if any(abs(c - v) <= self.eps * max(1.0, abs(v)) + slack
+                   for c in cands for v in vals):
                 continue
             hit = self._derive(cands, vals)
             if hit is not None:

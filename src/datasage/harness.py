@@ -61,11 +61,16 @@ TASKS = [
 
 
 def exact_match(answer_text: str, gold: float, eps: float = EPS) -> bool:
-    """DABstep 协议 mini 版：归一化后精确比对（免 LLM-judge）。"""
-    from .answer import candidate_values
+    """DABstep 协议 mini 版：归一化后精确比对（免 LLM-judge）。
+
+    与校验器同口径：答案自身显示精度的舍入容差内视为命中
+    （模板 :.1%/:.2f 的诚实舍入不应判错题）。
+    """
+    from .answer import candidate_values, rounding_slack
 
     return any(
-        any(abs(c - gold) <= eps * max(1.0, abs(gold)) for c in candidate_values(tok))
+        any(abs(c - gold) <= eps * max(1.0, abs(gold)) + rounding_slack(tok)
+            for c in candidate_values(tok))
         for tok in extract_numbers(answer_text)
     )
 

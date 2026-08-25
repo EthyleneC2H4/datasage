@@ -80,6 +80,28 @@ def build_cases() -> list[Case]:
     for i, (text, note) in enumerate(year_guards):
         cases.append(Case(f"bad-year-guard-{i}", text, T, False, note))
 
+    # ---- 应放行：渲染精度舍入（模板 :.1%/:.2f 是诚实舍入，不是幻觉）----
+    # 可信值为无限小数比值，答案按显示精度舍入 → 直接比对需舍入容差
+    T2 = {"share": 350_000 / 650_000, "aov": 1_250_000 / 52_000,
+          "stickiness": 92_000 / 310_000}
+    rounded = [
+        ("Q2 占比 53.8%", "0.538461… 按 :.1% 舍入为 53.8%"),
+        ("客单价约 24.04 元", "24.038461… 按 :.2f 舍入"),
+        ("粘性 29.7%", "0.296774… 按 :.1% 舍入"),
+        ("粘性 30%", "0.296774… 按 :.0% 舍入（整数百分比边界）"),
+    ]
+    for i, (text, note) in enumerate(rounded):
+        cases.append(Case(f"good-rounded-{i}", text, T2, True, note))
+
+    # ---- 应拦截：舍入容差不得变成篡改通行证（边界样本钉口径）----
+    rounded_bad = [
+        ("客单价约 25.04 元", "差 1 元：远超 ±0.005 舍入容差"),
+        ("客单价 24.05 元", "差 0.0115：超出 ±0.005（24.038 的诚实舍入是 24.04）"),
+        ("粘性 32.7%", "比例失真 3 个百分点"),
+    ]
+    for i, (text, note) in enumerate(rounded_bad):
+        cases.append(Case(f"bad-rounded-guard-{i}", text, T2, False, note))
+
     # 补足 25 例应放行：批量生成变体
     extra_good = 25 - sum(1 for c in cases if c.expect_pass)
     for i in range(extra_good):
