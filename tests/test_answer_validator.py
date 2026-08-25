@@ -82,3 +82,32 @@ def test_empty_trusted_rejects_anything():
 def test_non_numeric_text_needs_no_validation(trusted):
     v = V.validate("结论：GMV 创新高", trusted)
     assert v.ok                                              # 无数字 → 无可幻觉
+
+
+# ---- 年份裸数字上下文（E/C 前置改进：先扩标定集 case 再改提取器） ----
+
+
+def test_year_time_adverbial_not_a_claim(trusted):
+    v = V.validate("2024 年上季度总 GMV 为 1250000 元", trusted)
+    assert v.ok and v.unmatched == []
+
+
+def test_year_with_space_and_suffix_still_suppressed(trusted):
+    assert V.validate("截至 2024 年底用户 8000", trusted).ok
+    assert V.validate("2023 年 Q1 为 300000", trusted).ok
+
+
+def test_year_shaped_number_followed_by_unit_is_validated(trusted):
+    """收窄口径守卫：'2024 元' 不是年份 → 照常校验并拦截。"""
+    v = V.validate("总额为 2024 元", trusted)
+    assert not v.ok and "2024" in v.unmatched
+
+
+def test_year_shaped_number_without_year_suffix_is_validated(trusted):
+    v = V.validate("目标锁定在 2030", trusted)
+    assert not v.ok and "2030" in v.unmatched
+
+
+def test_year_suppression_does_not_hide_real_tampering(trusted):
+    v = V.validate("2024 年总 GMV 为 1312500 元", trusted)
+    assert not v.ok and v.unmatched == ["1312500"]

@@ -23,6 +23,12 @@ NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.])-?\d[\d,]*(?:\.\d+)?(?:[eE][+-]?\d+)?%?"
 )
 
+# 年份上下文：纯 19xx/20xx 整数且紧跟「年」（允许空格）→ 时间状语而非数据主张。
+# 收窄口径的刻意取舍：只认紧跟「年」——「2024 元」「目标 2030」等仍照常校验，
+# 由标定集 bad-year-guard-* 守卫样本钉死不放走幻觉。
+_YEAR_TOKEN_RE = re.compile(r"^(19|20)\d{2}$")
+_YEAR_FOLLOW_RE = re.compile(r"\s*年")
+
 _STRIP_UNITS_RE = re.compile(
     r"[$¥€£%,]|usd|cny|eur|元", re.IGNORECASE
 )
@@ -70,6 +76,16 @@ def extract_numbers(text: str) -> list[str]:
     return NUM_RE.findall(text)
 
 
+def iter_number_matches(text: str) -> "list[re.Match[str]]":
+    return list(NUM_RE.finditer(text))
+
+
+def is_year_context(token: str, text: str, match_end: int) -> bool:
+    """'2024 年' 形态 → 时间状语，不是数据主张（改进前该类合法表述被误拦）。"""
+    return bool(_YEAR_TOKEN_RE.match(token)) and \
+        bool(_YEAR_FOLLOW_RE.match(text, match_end))
+
+
 @dataclass
 class Verdict:
     ok: bool
@@ -91,7 +107,10 @@ class AnswerValidator:
     def validate(self, answer_text: str, trusted: dict[str, float]) -> Verdict:
         vals = list(trusted.values())
         verdict = Verdict(ok=True)
-        for tok in extract_numbers(answer_text):
+        for m in iter_number_matches(answer_text):
+            tok = m.group(0)
+            if is_year_context(tok, answer_text, m.end()):
+                continue                  # 年份时间状语不参与数值校验
             cands = candidate_values(tok)
             if any(self.close(c, v) for c in cands for v in vals):
                 continue

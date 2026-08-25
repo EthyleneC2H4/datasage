@@ -60,6 +60,26 @@ def build_cases() -> list[Case]:
         T, True, "千分位 + 原值 + 派生百分比",
     ))
 
+    # ---- 应放行：年份等裸数字的语义上下文（W2/E 改进项的标定先行）----
+    # 年份形数字（19xx/20xx 整数 + 紧跟「年」）不是数据主张，不应参与校验
+    year_ctx = [
+        ("2024 年上季度总 GMV 为 1250000 元", "年份前缀 + 可信原值"),
+        ("2023 年 Q1 为 300000，2024 年 Q2 为 350000", "双年份上下文"),
+        ("截至 2024 年底，用户数 8000", "年份中缀"),
+        ("2024 年上半年合计 650000 元", "年份 + 派生链合计"),
+    ]
+    for i, (text, note) in enumerate(year_ctx):
+        cases.append(Case(f"good-year-context-{i}", text, T, True, note))
+
+    # ---- 应拦截：年份收窄不得放走真幻觉（守卫样本）----
+    year_guards = [
+        ("2024 年总 GMV 为 1312500 元", "年份放行但 ×1.05 篡改仍拦"),
+        ("总额为 2024 元", "年形状数字但后随「元」→ 照常校验拦截"),
+        ("目标锁定在 2030", "年形状数字句尾无「年」→ 照常校验拦截"),
+    ]
+    for i, (text, note) in enumerate(year_guards):
+        cases.append(Case(f"bad-year-guard-{i}", text, T, False, note))
+
     # 补足 25 例应放行：批量生成变体
     extra_good = 25 - sum(1 for c in cases if c.expect_pass)
     for i in range(extra_good):
