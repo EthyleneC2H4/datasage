@@ -158,6 +158,7 @@ def ask(question: str = typer.Argument("总 GMV 是多少？"),
     """Grounded Agent 端到端：问题 → 受限代码 → 内核执行 → 校验守门答案。"""
     from .agent import GroundedAgent
     from .llm import NemotronClient, ScriptedLLM
+    from .profiler import profile_records
 
     rows_ns = {
         "rows": [
@@ -166,9 +167,8 @@ def ask(question: str = typer.Argument("总 GMV 是多少？"),
             {"city": "上海", "gmv": 1200.0},
         ]
     }
-    profile = ("table: orders.csv rows=3\n"
-               "- city [str] distinct=2 missing=0.0%\n"
-               "- gmv [float] distinct=3 missing=0.0%")
+    # 画像摘要走 profiler 自动管线（§9.2-12）：不再手写，防随数据演化漂移
+    profile = profile_records("orders.csv", rows_ns["rows"]).summary_for_prompt()
     code = "total = sum(r['gmv'] for r in rows)\n"
     good_answer = "总 GMV 为 1658.5 元。"
 
@@ -199,6 +199,48 @@ def ask(question: str = typer.Argument("总 GMV 是多少？"),
     console.print(f"{mark} 最终答案: {res.answer or '(空)'}")
     if not res.ok:
         raise typer.Exit(1)
+
+
+@app.command("dabstep-fetch")
+def dabstep_fetch() -> None:
+    """下载 DABstep 数据集（adyen/DABstep，CC-BY-4.0，约 24MB，走 hf-mirror）。"""
+    from .dabstep import fetch_data
+
+    fetch_data()
+
+
+@app.command("dabstep-report")
+def dabstep_report(
+    split: str = typer.Option("dev", help="dev（带 gold 本地评分）或 all（仅出答案文件）"),
+    out_dir: str = typer.Option("runs/dabstep"),
+) -> None:
+    """规则基线跑 DABstep：真实数据 exact-match + 幻觉数值率 + 报告落盘。"""
+    from pathlib import Path as _Path
+
+    from .dabstep import render_report, run_eval, write_submission
+
+    out = _Path(out_dir)
+    results = run_eval(split)
+    report = render_report(results)
+    (out / "report.md").parent.mkdir(parents=True, exist_ok=True)
+    (out / "report.md").write_text(report, encoding="utf-8")
+    submission = write_submission(results, out / f"submission_{split}.jsonl")
+
+    table = Table(title=f"DABstep {split} · 规则基线")
+    for col in ("task", "level", "answered", "correct", "halluc"):
+        table.add_column(col)
+    for r in results:
+        table.add_row(r.task_id, r.level, str(r.answered),
+                      "✓" if r.correct else "—", str(r.hallucinated_numbers))
+    console.print(table)
+    answered = [r for r in results if r.answered]
+    em_all = sum(r.correct for r in results) / len(results) if results else 0.0
+    em_ans = sum(r.correct for r in answered) / len(answered) if answered else 0.0
+    console.print(
+        f"EM(全量)={em_all:.0%} · EM(已答)={em_ans:.0%} · "
+        f"幻觉数值={sum(r.hallucinated_numbers for r in results)} 个"
+    )
+    console.print(f"报告: {out / 'report.md'}\n提交文件: {submission}")
 
 
 if __name__ == "__main__":

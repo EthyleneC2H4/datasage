@@ -112,7 +112,7 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 ## 6. 新会话上手清单
 
-1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（94 tests / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
+1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（107 tests / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
 2. 通读 `AGENTS.md` 架构不变量区与本文 §1–§2；
 3. `git log --oneline` + 本文勾选状态 ⇒ 定位当前 Phase；
 4. 从第一个未完成 Phase 开工（当前：Phase C 真模型消融，需 NVIDIA_API_KEY）；
@@ -121,6 +121,23 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 ## 7. 进度记录与方案修订（2026-08-25 执行批次）
 
 **已完成**：Phase A ✅ / B ✅ / D ✅ 全量 DoD；Phase C 离线闭环 + E-lite。
+
+**2026-08-26 批次（真模型端到端前的离线前置全清）**：
+1. **agent × real_kernel 打通**（§9.2-1）：`GroundedAgent(session=...)` 注入口；
+   bootstrap 改走 `Session.seed_namespace` 装配语义——seed 属可信输入数据，
+   双 provider 均不入可信集（float 亦然），agent 级 fake/real 等价性 +
+   真内核端到端拒答重试由 `tests/test_agent_real_kernel.py`（real_kernel marker）
+   钉死。真模型消融的最后一个架构阻塞项清除。
+2. **NemotronClient 重试/退避**（§9.2-10）：429/5xx/URLError/超时线性退避
+   （n·backoff_s，max_retries=2），4xx 其余立即失败；sleep 注入离线可测
+   （tests/test_llm_retry.py）。
+3. **cli ask 画像摘要接自动管线**（§9.2-12）：新增 `profiler.profile_records()`，
+   手写摘要字符串删除（tests/test_cli.py 冒烟守卫）。
+4. **marker 分层文档化**（§9.2-15）：README 测试区补 `-m "not docker"` 用法。
+
+验证：本批次相关套件 82 passed；`datasage demo` EXIT 0；ruff 通过（本批次文件）。
+注：工作区另有并行进行中的 DABstep 接入（dabstep.py / test_dabstep.py / cli dabstep-*），
+不属本批次，其勾选与提交由该批次自行负责。
 
 **对本方案的修订**（执行中确认的改进）：
 1. **年份上下文改进从 E 提前为 C 的前置**——真模型答案必然带「2024 年」表述，
@@ -165,10 +182,10 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 ### 9.2 已知缺陷与技术债（按影响排序）
 
 **架构层**
-1. **agent × real_kernel 未打通**：`GroundedAgent` 硬编码 `Session()`（FakeKernel），
-   无 provider 注入口；`bootstrap_namespace` 直接写 kernel.namespace 仅对替身有效——
-   真内核需要「装配 cell 执行」语义（由可信代码而非 LLM 代码预置 rows 等数据）。
-   这是真模型端到端闭环前的必修项。
+1. ✅ **已修复（2026-08-26 批次）** agent × real_kernel 打通：`GroundedAgent` 增加
+   `session` 注入口；bootstrap 改走 `Session.seed_namespace`「装配 cell」语义——
+   seed 属可信输入数据，fake/real 双 provider 均不入可信集；agent 级 fake/real
+   等价性由 `tests/test_agent_real_kernel.py` 钉死。
 2. **派生链性能悬崖**：`_derive` 是 O(n^k) 组合枚举（k=max_combo=3），可信集 >20 变量
    时显著变慢。改进方向：变量按量纲/数量级预筛、max_combo 暴露到 CLI/agent 配置。
 3. **派生链严格 ε × 渲染舍入的组合盲区**：模型若不把派生值落成变量而直接写
@@ -190,19 +207,21 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 9. **run_pushdown 别名清洗粗糙**：分组键含特殊字符时 replace 不完备（当前 -/_ 处理）。
 
 **LLM 层**
-10. **NemotronClient 无重试/退避/限流处理**：免费端点 429/超时会硬失败。
+10. ✅ **已修复（2026-08-26 批次）** NemotronClient 线性退避重试：429/5xx/
+    URLError/超时按 n·backoff_s 重试 max_retries 次，耗尽如实抛错；
+    sleep 参数注入保证离线确定性测试。
 11. **answer prompt 列出全部可信变量**：多变量场景 prompt 膨胀 + 无关业务数字外泄面
     （威胁模型边界 a 的缺口）；改进 = 按问题相关性筛选注入。
-12. **profile_summary 手工构造**：未接 `profiler.summary_for_prompt()` 自动管线
-    （cli ask 里是手写字符串）。
+12. ✅ **已修复（2026-08-26 批次）** cli ask 画像摘要改走自动管线：
+    新增 `profiler.profile_records()`（内存记录机械画像），手写字符串删除。
 13. **两套 episode 记录并存**：harness.EpisodeResult 与 agent.AgentResult 字段口径
     不一致（rejected_once vs rejections 列表），统一后三件套报告才能覆盖 agent 臂。
 
 **工程层**
 14. **无 CI 门禁**：pytest/ruff 只在本地跑；建议最小 GitHub Actions（只跑离线路径，
     `-m "not docker and not real_kernel"`）。
-15. **Docker 测试 ~34s 拖慢全套件**：marker 分层用法（`pytest -m "not docker"`）
-    未文档化到 README 测试区。
+15. ✅ **已修复（2026-08-26 批次）** marker 分层用法（`pytest -m "not docker"`
+    等）已文档化到 README 测试区。
 16. **demo 六幕未更新**：未展示真内核等价性、下推、agent 拒答重试等新能力；
     第①幕 assert 裸抛在 rich 输出下不友好。
 17. **ruff 规则集窄**（E/F/I/W）：安全敏感项目可评估启用 S（bandit）规则组。
@@ -211,9 +230,51 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 
 ```bash
 uv sync --all-extras && uv run pytest -q
-# 有 Docker daemon: 94 passed；无 Docker: 89 passed + 5 skipped（按设计降级）
+# 有 Docker daemon: 107 passed；无 Docker: 102 passed + 5 skipped（按设计降级）
 uv run datasage demo                              # EXIT 0，第④幕双 0%
 uv run datasage ask                               # 拒答→重试→放行记录，EXIT 0
 uv run python -c "from datasage.evalset import render_report; print(render_report())"
 cat docs/benchmark_duckdb.md docs/eval_report.md  # 实测数字出处
 ```
+
+## 10. DABstep 真实基准接入轮（2026-08-26 批次，commit 见 git log）
+
+### 10.1 本轮交付
+
+1. **`dabstep.py` 新模块**：任务加载（dev 带 gold 10 题 / all 450 题无 gold）、
+   HF 镜像抓取命令 `datasage dabstep-fetch`（直连 huggingface.co 超时环境走 hf-mirror，
+   数据 ~24MB 落 `data/dabstep/`，已 gitignore，fetch 可复现）、
+   **pandas 执行后端**（payments.csv/fees.json 预载；顶层 float 赋值按 execute_result
+   等价语义登记 TrustedValues——与 kernel_capture 可信源边界完全同构）、
+   规则化 code-gen 基线（4 类题型模式表）、DABstep 归一化 exact-match 协议、
+   报告与提交文件导出。
+2. **CLI**：`datasage dabstep-fetch` / `datasage dabstep-report --split dev|all`。
+3. **测试 +8**（全离线合成迷你帧）：模式表覆盖 / 可信集契约（答案数字必过
+   AnswerValidator）/ 归一化协议 / 未作答诚实计数。全量 110 passed。
+
+### 10.2 实测数字（真实数据，零 LLM 成本）
+
+| 指标 | 数值 | 说明 |
+|---|---|---|
+| EM(全量) dev 集 | **30% (3/10)** | 规则基线，easy 3/3 全对 |
+| EM(已答) | 60% (3/5) | 模式表未覆盖题型诚实计未作答 |
+| 幻觉数值率 | **0 个** | 答案数字全部来自 pandas 执行可信集 |
+
+对照：DABstep hard 档官方 SOTA ≈14.55%（LLM agent）；本基线只覆盖 4 类题型，
+数字意义 = 管线真实性验证而非模型能力结论。
+
+### 10.3 dev 校准记录（口径考古）
+
+- 题 49「fraud top country」：gold 对应**欺诈率排名**（BE 10.85% 最高）而非欺诈
+  计数（NL 2955 最高）——已按率口径修正 solver；
+- 题 70「high-fraud fine」：manual.md 无显式罚款阈值；取 fees.json 月欺诈率分档
+  最高档边界 >8.3% 为罚款线（Martinis 实测 8.0% 未越界 → Not Applicable ✓）；
+- 题 1273「average fee」：直译口径（scheme+credit 全部规则均值=0.117667）与 gold
+  （0.120132）不符——官方匹配语义含其他约束，**留作已知偏差**，不强凑。
+
+### 10.4 待办（按序）
+
+1. fee 匹配语义对齐官方 baseline（HF Space 有公开 baseline 代码可考）；
+2. all 集 450 题出全量答案文件提交官方排行榜，取回服务端评分作第二锚点；
+3. LLM code-gen 后端接入（Nemotron 免费节点）——harness 只需换 `solve()`，
+   同一管线直接产出「真模型 vs 规则」对比臂。

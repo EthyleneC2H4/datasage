@@ -170,3 +170,23 @@ class Session:
         msgs = self.kernel.execute(code)
         self.trusted.register_from(msgs)
         return msgs
+
+    def seed_namespace(self, namespace: dict) -> None:
+        """装配命名空间：预置 bootstrap 输入数据（如 rows），两条 provider 同语义。
+
+        seed 是调用方提供的输入数据，不是分析产出：两侧都不把 seed 登记进
+        可信集——可信集只认会话执行产生的 execute_result。
+        - fake: 直接写入替身内核命名空间（其 dict 即内核状态）；
+        - real: 合成装配 cell 执行。seed 属可信装配代码而非 LLM 生成物，
+          不经受限 DSL 白名单（与 pushdown 结果走等价协议登记同一立场）；
+          返回消息刻意丢弃——非 float 绑定在 real 上本就不入可信集
+          （parse_float_repr 为 None），float seed 随消息一并丢弃以保持
+          与 fake 完全同口径。
+        """
+        if not namespace:
+            return
+        if self.provider == "fake":
+            self.kernel.namespace.update(namespace)
+            return
+        lines = "\n".join(f"{name} = {value!r}" for name, value in namespace.items())
+        self.kernel.execute(lines)

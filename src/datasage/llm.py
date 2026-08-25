@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 
 NEMOTRON_BASE_URL = "https://integrate.api.nvidia.com/v1"
@@ -50,15 +52,27 @@ class ScriptedLLM(LLMBackend):
 
 
 class NemotronClient(LLMBackend):
-    """NVIDIA 免费托管端点（OpenAI-compatible）。api_key 缺省从环境变量读取。"""
+    """NVIDIA 免费托管端点（OpenAI-compatible）。api_key 缺省从环境变量读取。
+
+    免费端点限流（429）与瞬时不可达是常态而非异常（ROADMAP §9.2-10）：429/5xx/
+    连接类错误/超时/200 但响应体畸形（缺 choices、content=null）一律视为瞬态，
+    按 n·backoff_s 线性退避重试，耗尽后如实抛 RuntimeError；max_retries 负值钳制
+    为单次尝试。不读 Retry-After 头（免费端点无强约定）；4xx 其余错误（如 key
+    无效）不重试，立即失败。sleep 参数供测试注入，保证离线确定性。
+    """
 
     def __init__(self, model: str = DEFAULT_MODEL,
                  base_url: str = NEMOTRON_BASE_URL,
-                 api_key: str | None = None, timeout_s: float = 60.0) -> None:
+                 api_key: str | None = None, timeout_s: float = 60.0,
+                 max_retries: int = 2, backoff_s: float = 2.0,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key or os.environ.get(API_KEY_ENV, "")
         self.timeout_s = timeout_s
+        self.max_retries = max_retries
+        self.backoff_s = backoff_s
+        self._sleep = sleep
 
     @classmethod
     def available(cls) -> bool:
@@ -77,21 +91,35 @@ class NemotronClient(LLMBackend):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }).encode()
-        req = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                body = json.loads(resp.read().decode())
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"Nemotron 端点 HTTP {exc.code}") from exc
-        return body["choices"][0]["message"]["content"]
+        attempts = self.max_retries + 1
+        err: Exception | None = None
+        for attempt in range(attempts):
+            if attempt:
+                self._sleep(self.backoff_s * attempt)   # 线性退避：第 n 次重试等 n·backoff
+            req = urllib.request.Request(
+                f"{self.base_url}/chat/completions",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                    body = json.loads(resp.read().decode())
+            except urllib.error.HTTPError as exc:
+                if exc.code != 429 and exc.code < 500:
+                    raise RuntimeError(f"Nemotron 端点 HTTP {exc.code}") from exc
+                err = exc                               # 瞬态：退避后重试
+            except (urllib.error.URLError, TimeoutError) as exc:
+                err = exc
+            else:
+                return body["choices"][0]["message"]["content"]
+        raise RuntimeError(
+            f"Nemotron 端点连续 {attempts} 次瞬态失败（限流/超时/不可达），"
+            f"已线性退避重试: {err}"
+        ) from err
 
 
 def make_backend(backend: str = "auto") -> LLMBackend:

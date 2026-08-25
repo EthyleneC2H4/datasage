@@ -46,6 +46,27 @@ def test_route_huge_rowcount_to_duckdb():
     assert decision.est_size_mb > 100.0
 
 
+def test_profile_records_mechanical_summary():
+    """内存记录画像（§9.2-12）：schema/基数/缺失率/head 全部机械推导，
+    替代 cli ask 里手写的画像字符串——单一来源，杜绝手写漂移。"""
+    from datasage.profiler import profile_records
+
+    rows = [
+        {"city": "上海", "gmv": 299.5},
+        {"city": "", "gmv": 159.0},
+        {"city": "上海", "gmv": 1200.0},
+    ]
+    prof = profile_records("orders.csv", rows)
+    assert prof.rows == 3
+    cols = {c.name: c for c in prof.columns}
+    assert cols["city"].kind == "str" and cols["gmv"].kind == "float"
+    assert abs(cols["city"].missing_rate - 1 / 3) < 1e-9
+    text = prof.summary_for_prompt()
+    assert "table: orders.csv" in text and "rows=3" in text
+    assert "- city [str]" in text and "- gmv [float]" in text
+    assert "sample_head:" in text
+
+
 # ---- sandbox pool ----
 
 

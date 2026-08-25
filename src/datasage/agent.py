@@ -65,18 +65,22 @@ class GroundedAgent:
                  max_planner_retries: int = 2,
                  max_answer_retries: int = 2,
                  validator: AnswerValidator | None = None,
-                 validator_on: bool = True) -> None:
+                 validator_on: bool = True,
+                 session: Session | None = None) -> None:
+        """session 注入口（§9.2-1）：缺省每次 ask 新建 fake Session（离线确定性
+        不变）；注入 Session(provider="real") 即切真内核端到端。"""
         self.llm = llm
         self.profile_summary = profile_summary
         self.max_planner_retries = max_planner_retries
         self.max_answer_retries = max_answer_retries
         self.validator = validator or AnswerValidator()
         self.validator_on = validator_on
+        self.session = session
 
     def _plan(self, question: str, session: Session) -> tuple[str, int]:
         """规划循环：静态门禁 → 执行 → 错误反馈重试。返回 (code, attempts)。
 
-        session 由调用方创建并预置 bootstrap 命名空间（可信装配，非 LLM 代码）。
+        session 已由 ask() 完成装配（seed_namespace：可信输入数据，非 LLM 代码）。
         """
         messages: list[ChatMessage] = [
             ChatMessage("system", PLANNER_SYSTEM),
@@ -106,10 +110,9 @@ class GroundedAgent:
         raise RuntimeError("planner 重试耗尽：生成的代码始终无法通过门禁或执行")
 
     def ask(self, question: str, bootstrap_namespace: dict | None = None) -> AgentResult:
-        session = Session()
+        session = self.session if self.session is not None else Session()
         if bootstrap_namespace:
-            for k, v in bootstrap_namespace.items():
-                session.kernel.namespace[k] = v
+            session.seed_namespace(bootstrap_namespace)
         code, planner_attempts = self._plan(question, session)
         trusted = session.trusted.values()
 

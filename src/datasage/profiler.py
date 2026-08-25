@@ -91,6 +91,31 @@ def count_rows_fast(path: str | Path, chunk_bytes: int = 1 << 20) -> int:
     return n
 
 
+def profile_records(name: str, records: list[dict]) -> TableProfile:
+    """内存记录画像（如 cli ask 的 rows）：schema/基数/缺失率/head 全部机械推导。
+
+    存在理由（ROADMAP §9.2-12）：prompt 画像摘要必须来自 profiler 单一来源，
+    手写字符串会随数据演化漂移。口径与 profile_csv 一致：值统一 str 化后推断，
+    None 视为缺失。
+    """
+    cols: dict[str, list[str]] = {}
+    for rec in records:
+        for k, v in rec.items():
+            cols.setdefault(k, []).append("" if v is None else str(v))
+    n = max(1, len(records))
+    profiles = [
+        ColumnProfile(
+            name=k,
+            kind=_infer_kind(values),
+            cardinality=len({v for v in values if v != ""}),
+            missing_rate=sum(1 for v in values if v == "") / n,
+        )
+        for k, values in cols.items()
+    ]
+    return TableProfile(path=name, rows=len(records), columns=profiles,
+                        head=[dict(r) for r in records[:3]])
+
+
 def profile_csv_sampled(path: str | Path, sample_rows: int = 1000,
                         head_rows: int = 3) -> TableProfile:
     """大表采样画像：schema/基数/缺失率基于头部 sample 估计，行数走快速字节扫描。

@@ -119,8 +119,14 @@ exact-match 0% / 题均幻觉 1.00。离线确定性可复现。
 ## 测试
 
 ```bash
-uv run pytest -q   # 94 tests：内核捕获 / 真内核等价性 / 校验器 / 标定集 / 归因 /
-                   # 画像·热池·harness / 下推 / Docker 池 / 受限DSL / agent / 评测集
+uv run pytest -q   # 全套件（有 Docker daemon 约 34s 额外耗时；无: 5 项按设计 skip）
+                   # 覆盖：内核捕获 / 真内核等价性 / 校验器 / 标定集 / 归因 /
+                   # 画像·热池·harness / 下推 / Docker 池 / 受限DSL / agent / CLI / 评测集
+
+# marker 分层（§9.2-15）：按需收窄回路
+uv run pytest -m "not docker"                       # 跳过 Docker 池测试（省约 34s）
+uv run pytest -m "not docker and not real_kernel"   # 纯离线快速回路（秒级）
+uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_calibration
 ```
 
 招牌断言：`test_validator_zero_false_rates_on_calibration`（50 例双 0%）、

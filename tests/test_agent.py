@@ -138,3 +138,32 @@ def test_extract_fenced_code_variants():
     assert extract_fenced_code("```python\nx = 1\n```") == "x = 1"
     assert extract_fenced_code("```\nx = 1\n```") == "x = 1"
     assert extract_fenced_code("x = 1") == "x = 1"
+
+
+# ---- session 注入与装配语义（§9.2-1：agent × real_kernel 打通的离线半边）-------
+
+
+def test_seed_namespace_keeps_seeds_out_of_trusted():
+    """装配语义：seed 入命名空间供分析代码引用，但不入可信集——float seed 同样不入
+    （可信集只认会话执行产生的 execute_result，fake 与 real 双轨口径一致）。"""
+    from datasage.kernel_capture import Session
+
+    s = Session()
+    s.seed_namespace({"rows": ROWS, "tax_rate": 0.13})
+    assert s.kernel.namespace["rows"] == ROWS
+    assert s.kernel.namespace["tax_rate"] == 0.13
+    assert s.trusted.values() == {}
+    msgs = s.run(GOOD_CODE)
+    assert s.trusted.values() == {"total": 1658.5}
+    assert [m.type for m in msgs] == ["execute_result"]
+
+
+def test_agent_uses_injected_session():
+    """注入的 session 被实际使用（执行发生在其上），而非每次 ask 新建。"""
+    from datasage.kernel_capture import Session
+
+    session = Session()
+    agent = _agent([f"```python\n{GOOD_CODE}```", GOOD_ANSWER], session=session)
+    res = agent.ask("总 GMV？", bootstrap_namespace={"rows": ROWS})
+    assert res.ok
+    assert session.trusted.values() == {"total": 1658.5}
