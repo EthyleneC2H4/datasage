@@ -1,0 +1,30 @@
+# 最小 CI 门禁（ROADMAP §9.2-14）：只跑离线路径，对齐 CLAUDE.md「提交前门禁」。
+# Docker/真内核测试按 mock-first 双轨制留在本地环境跑，不进 CI。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  offline-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖（dev group 默认装齐）
+        run: uv sync
+
+      - name: ruff lint
+        run: uv run ruff check .
+
+      - name: 离线测试套件（docker/real_kernel 按 marker 排除）
+        run: uv run pytest -q -m "not docker and not real_kernel"
+
+      - name: demo 六幕 EXIT 0 门禁（含第④幕标定集双 0%）
+        run: uv run datasage demo

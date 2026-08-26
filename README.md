@@ -75,7 +75,7 @@ src/datasage/
 ├── agent.py            ★ GroundedAgent：planner → 静态门禁 → 内核执行 → answer →
 │                         AnswerValidator 硬门禁 → 拒答带原因重试
 ├── harness.py            评测三件套：exact-match 免 LLM-judge + 幻觉数值率 + on/off 消融
-└── evalset.py            业务风评测集（17 题）：gold 由内核计算而非人工拍定
+└── evalset.py            业务风评测集（31 题）：gold 由内核计算而非人工拍定
 ```
 
 ## 关键设计取舍（面试追问点）
@@ -112,7 +112,7 @@ duckdb threads=4 + memory_limit=512MB 受控配置，列类型由画像 schema �
 
 ## 评测三件套（docs/eval_report.md）
 
-17 题业务风评测集（GMV/留存/转化口径，gold 由内核计算）：
+31 题业务风评测集（GMV/留存/转化/毛利/CAC/ROI 等口径，gold 由内核计算）：
 validator ON 臂 exact-match 100% / 题均幻觉 0.00；OFF 臂（×1.07 美化注入）
 exact-match 0% / 题均幻觉 1.00。离线确定性可复现。
 
@@ -140,6 +140,6 @@ uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_cali
 DuckDB 下推+基准 ✅ / 受限 DSL+Agent 离线闭环 ✅ / 评测集扩展 ✅。
 
 v1.0 封版前待办：NVIDIA_API_KEY 配置后的真模型消融重跑（ON/OFF 双臂 +
-真实拒答→重试日志），评测集扩至 30–50 题，然后打 tag v1.0。
+真实拒答→重试日志）+ 标定集从真模型语料扩容，然后打 tag v1.0。
 
 MIT License.

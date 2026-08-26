@@ -18,7 +18,7 @@ DataSage：沙箱数据分析 Agent，核心目标是**让答案里的每个数�
 uv sync                                                  # 安装依赖（dev group 默认装齐，测试可跑）
 uv sync --extra kernel --extra sandbox --extra pushdown  # 真内核/Docker/DuckDB 集成 extras
 
-uv run pytest -q                                         # 全套件（无 Docker daemon: 120 passed + 5 skipped，按设计降级）
+uv run pytest -q                                         # 全套件（无 Docker daemon: 121 passed + 5 skipped，按设计降级）
 uv run pytest tests/test_calibration.py -q               # 单文件
 uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_calibration   # 单测试
 uv run pytest -m "not docker and not real_kernel"        # 纯离线路径（Docker 测试约拖慢 34s）
@@ -80,4 +80,4 @@ export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline
 
 - Python ≥3.11，src 布局，uv 管理（`uv.lock` 入库）。
 - `data/synth_5000000.csv`（131MB 合成基准数据）已 gitignore，可由 `bench_duckdb.py` 再生。
-- v1.0 封版前的当前待办见 ROADMAP.md §9（真模型消融需 NVIDIA_API_KEY、标定集扩容、评测集 17→30–50 题）。
+- v1.0 封版前的当前待办见 ROADMAP.md §9（真模型消融需 NVIDIA_API_KEY、标定集从真模型语料扩容）。

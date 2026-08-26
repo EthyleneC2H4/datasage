@@ -31,7 +31,7 @@
 | `pushdown.py` + `bench_duckdb.py` | DuckDB 下推实装：schema 机械翻译 SQL → execute_result 等价物入可信集；131MB 基准 pandas 1.05s/541MB vs duckdb 0.29s/126MB（docs/benchmark_duckdb.md） | ✅ |
 | `sandbox_pool.py` / `docker_pool.py` | Fake 池离线默认；Docker 热池实测 WARM p50≈50-56ms / COLD≈210-295ms（Docker Desktop 28.5.1/macOS arm64），无网络+只读挂载隔离有测试 | ✅ |
 | `llm.py` / `agent.py` | Nemotron 免费端点客户端（urllib 零依赖，key 仅环境变量）+ ScriptedLLM 替身；GroundedAgent 全门禁流水线；拒答带原因重试闭环（`datasage ask --offline` 确定性演示） | ✅ 离线闭环 |
-| `harness.py` / `evalset.py` | exact-match + 幻觉数值率 + on/off 消融；17 题业务风评测集 gold 由内核计算；docs/eval_report.md | ✅ |
+| `harness.py` / `evalset.py` | exact-match + 幻觉数值率 + on/off 消融；31 题业务风评测集 gold 由内核计算；docs/eval_report.md | ✅ |
 
 **已验证的招牌性质（不许退化）**：
 - 标定集 50 例双 0%（`test_calibration.py::test_validator_zero_false_rates_on_calibration`）——任何校验器改动先跑它；
@@ -96,7 +96,7 @@
 **实现备注**：全量画像在大表上本身 GB 级驻留 → 新增 profile_csv_sampled/count_rows_fast 采样画像（基准公平性与大表可用性双收益）；duckdb 受控配置 threads=4 + memory_limit=512MB 脚注注明。
 
 ### Phase E：评测集扩展 + 封版 ◐ E-lite 完成，封版待真模型消融
-- [x] 自建业务风评测集：**17 题**（GMV/留存/转化口径，gold 由内核计算而非人工拍定），三件套报告 docs/eval_report.md（ON: exact 100%/幻觉 0.00；OFF: exact 0%/幻觉 1.00）；扩至 30–50 题待 v1.0 封版前
+- [x] 自建业务风评测集：**31 题**（GMV/留存/转化/毛利/CAC/ROI 等口径，gold 由内核计算而非人工拍定；2026-08-26 批次二自 17 题扩容），三件套报告 docs/eval_report.md（ON: exact 100%/幻觉 0.00；OFF: exact 0%/幻觉 1.00，扩容后双零保持）
 - [x] 年份等裸数字上下文的语义识别改进：先扩标定集 case（跑出 16% 漏报证据）再改提取器，维持双 0%；收窄口径（紧跟「年」才豁免）由 bad-year-guard 守卫钉死
 - [x] 渲染精度舍入容差（rounding_slack）：模板 :.1%/:.2f 诚实舍入不再误拦；边界样本「24.06 vs 24.038 必拦」「650001 必拦」进标定集
 - [ ] 真模型消融报告页 + 标定集从真模型语料扩容
@@ -112,7 +112,7 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 ## 6. 新会话上手清单
 
-1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 120 passed + 5 skipped / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
+1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 121 passed + 5 skipped / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
 2. 通读 `AGENTS.md` 架构不变量区与本文 §1–§2；
 3. `git log --oneline` + 本文勾选状态 ⇒ 定位当前 Phase；
 4. 从第一个未完成 Phase 开工（当前：Phase C 真模型消融，需 NVIDIA_API_KEY）；
@@ -144,6 +144,16 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 验证：全套件 120 passed + 5 skipped（无 Docker daemon，real_kernel 12 项在内）；
 `datasage demo` EXIT 0；ruff 全仓通过。
 注：并行进行的 DABstep 接入已另行提交（53c0201），不属本批次。
+
+**2026-08-26 批次二（封版前置：评测集扩容 + CI 门禁）**：
+1. **评测集扩容 17 → 31 题**（§9.1-3）：新增 14 道业务题（年度求和/货币化率/
+   毛利率/CAC/ROI/周环比/达成率/含税价/复购/取消率/妥投时长/会员渗透/
+   退款金额/库存周转），沿用「gold 由内核计算、模板只引用变量」纪律，
+   扩容零改 harness——ON 臂 exact-match 100%/幻觉 0 与 OFF 臂崩塌由既有
+   行为测试自动覆盖并保持双零；docs/eval_report.md 同步实测值。
+2. **最小 CI 门禁**（§9.2-14）：`.github/workflows/ci.yml`——uv sync + ruff +
+   离线 pytest（`-m "not docker and not real_kernel"`）+ demo EXIT 0，与本地
+   提交前门禁严格同口径；Docker/真内核测试按 mock-first 双轨制留在本地环境。
 
 **对本方案的修订**（执行中确认的改进）：
 1. **年份上下文改进从 E 提前为 C 的前置**——真模型答案必然带「2024 年」表述，
@@ -182,7 +192,8 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 1. **真模型消融**（Phase C 尾巴）：`export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline`；
    OFF 臂（仅 system prompt 约束）vs ON 臂（校验器硬门禁）双臂重跑，无论结果如实报告。
 2. **标定集从真模型语料扩容**：采集中文口语化表述新 case，维持 25/25 对称与双 0%。
-3. **评测集 17 → 30–50 题**：沿用 evalset.py 的「gold 由内核计算」纪律扩展。
+3. ✅ **已完成（2026-08-26 第二批）** 评测集扩容：17 → 31 题，沿用「gold 由内核计算」
+   纪律，ON 臂 exact-match 100%/幻觉 0 与 OFF 臂崩塌由测试钉死。
 4. 以上完成后 README 终版核对 → `git tag v1.0`。
 
 ### 9.2 已知缺陷与技术债（按影响排序）
@@ -224,8 +235,8 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
     不一致（rejected_once vs rejections 列表），统一后三件套报告才能覆盖 agent 臂。
 
 **工程层**
-14. **无 CI 门禁**：pytest/ruff 只在本地跑；建议最小 GitHub Actions（只跑离线路径，
-    `-m "not docker and not real_kernel"`）。
+14. ✅ **已完成（2026-08-26 第二批）** 最小 CI 门禁：`.github/workflows/ci.yml`
+    （uv sync + ruff + `pytest -m "not docker and not real_kernel"` + demo EXIT 0）。
 15. ✅ **已修复（2026-08-26 批次）** marker 分层用法（`pytest -m "not docker"`
     等）已文档化到 README 测试区。
 16. **demo 六幕未更新**：未展示真内核等价性、下推、agent 拒答重试等新能力；
@@ -236,7 +247,7 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 
 ```bash
 uv sync --all-extras && uv run pytest -q
-# 无 Docker daemon: 120 passed + 5 skipped（按设计降级）；daemon 在场时另跑 5 个 docker 用例
+# 无 Docker daemon: 121 passed + 5 skipped（按设计降级）；daemon 在场时另跑 5 个 docker 用例
 uv run datasage demo                              # EXIT 0，第④幕双 0%
 uv run datasage ask                               # 拒答→重试→放行记录，EXIT 0
 uv run python -c "from datasage.evalset import render_report; print(render_report())"

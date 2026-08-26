@@ -13,6 +13,15 @@ def test_evalset_size_and_unique_ids():
     assert len(qids) == len(set(qids))
 
 
+def test_evalset_expanded_to_roadmap_scale():
+    """§9.1-3：评测集从 17 题扩容进 30–50 题区间（base 3 + 业务风 _SPECS），
+    且扩容后全量仍满足 ON 臂纪律（由本文件其余行为测试共同保证）。"""
+    from datasage.harness import TASKS
+
+    full_set = list(TASKS) + build_eval_tasks()
+    assert 30 <= len(full_set) <= 50
+
+
 def test_gold_computed_by_kernel_not_hand_copied():
     """每个任务的 gold 必须等于干净会话内核重算的可信值（可独立复算）。"""
     from datasage.kernel_capture import Session
