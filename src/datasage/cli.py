@@ -154,7 +154,9 @@ def attribute() -> None:
 @app.command()
 def ask(question: str = typer.Argument("总 GMV 是多少？"),
         offline: bool = typer.Option(True, help="True=ScriptedLLM 离线确定性演示；"
-                                              "False=真模型（需 NVIDIA_API_KEY）")) -> None:
+                                              "False=真模型（需 NVIDIA_API_KEY）"),
+        max_combo: int = typer.Option(3, help="校验器派生闭包宽度上限"
+                                           "（§9.2-2；收紧后多值派生会被拒答）")) -> None:
     """Grounded Agent 端到端：问题 → 受限代码 → 内核执行 → 校验守门答案。"""
     from .agent import GroundedAgent
     from .llm import NemotronClient, ScriptedLLM
@@ -186,7 +188,7 @@ def ask(question: str = typer.Argument("总 GMV 是多少？"),
             raise typer.Exit(2)
         llm = NemotronClient()
 
-    agent = GroundedAgent(llm, profile_summary=profile)
+    agent = GroundedAgent(llm, profile_summary=profile, max_combo=max_combo)
     res = agent.ask(question, bootstrap_namespace=rows_ns)
     console.rule("[bold]Grounded Agent 执行记录[/bold]")
     console.print(f"问题: {question}")

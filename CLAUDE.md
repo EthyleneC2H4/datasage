@@ -18,7 +18,7 @@ DataSage：沙箱数据分析 Agent，核心目标是**让答案里的每个数�
 uv sync                                                  # 安装依赖（dev group 默认装齐，测试可跑）
 uv sync --extra kernel --extra sandbox --extra pushdown  # 真内核/Docker/DuckDB 集成 extras
 
-uv run pytest -q                                         # 全套件（无 Docker daemon: 121 passed + 5 skipped，按设计降级）
+uv run pytest -q                                         # 全套件（无 Docker daemon: 131 passed + 5 skipped，按设计降级）
 uv run pytest tests/test_calibration.py -q               # 单文件
 uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_calibration   # 单测试
 uv run pytest -m "not docker and not real_kernel"        # 纯离线路径（Docker 测试约拖慢 34s）

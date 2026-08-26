@@ -212,3 +212,23 @@ def test_injected_session_accumulates_across_asks():
     fresh_agent = _agent([f"```python\n{GOOD_CODE}```", GOOD_ANSWER])
     res = fresh_agent.ask("总 GMV？", bootstrap_namespace={"rows": ROWS})
     assert res.trusted_values == {"total": 1658.5}   # 默认路径不携带历史
+
+
+# ---- §9.2-2 派生闭包宽度可配置 ------------------------------------------------
+
+
+def test_max_combo_default_allows_two_value_derivation():
+    """默认 max_combo=3：两值和派生照常放行（语义宽度的回归钉）。"""
+    agent = _agent(["```python\na = 300\nb = 400\n```", "合计为 700 元。"])
+    res = agent.ask("合计多少？")
+    assert res.ok and res.rounds == 1
+
+
+def test_max_combo_one_rejects_two_value_derivation():
+    """max_combo=1 时两值和不再放行，重试耗尽后诚实拒答——
+    护栏收紧必须是显式配置，且收紧后仍走完整的拒答→反馈→重试循环。"""
+    agent = _agent(["```python\na = 300\nb = 400\n```",
+                    "合计为 700 元。", "合计为 700 元。", "合计为 700 元。"],
+                   max_combo=1)
+    res = agent.ask("合计多少？")
+    assert not res.ok and len(res.rejections) == 3

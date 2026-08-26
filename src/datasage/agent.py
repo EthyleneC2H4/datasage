@@ -66,16 +66,20 @@ class GroundedAgent:
                  max_answer_retries: int = 2,
                  validator: AnswerValidator | None = None,
                  validator_on: bool = True,
-                 session: Session | None = None) -> None:
+                 session: Session | None = None,
+                 max_combo: int = 3) -> None:
         """session 注入口（§9.2-1）：缺省每次 ask 新建 fake Session（离线确定性
         不变）；注入 Session(provider="real") 即切真内核端到端。注入的会话跨
         ask 复用且可信集累积——这是多轮增量分析的刻意语义（Phase F 预研），
-        校验器看到的是同一会话内全部内核产物；需要隔离就每次新建传入。"""
+        校验器看到的是同一会话内全部内核产物；需要隔离就每次新建传入。
+        max_combo（§9.2-2）：派生闭包宽度上限，仅在未显式注入 validator 时生效；
+        收紧是显式配置——两值派生在 max_combo=1 下会被拒答。"""
         self.llm = llm
         self.profile_summary = profile_summary
         self.max_planner_retries = max_planner_retries
         self.max_answer_retries = max_answer_retries
-        self.validator = validator or AnswerValidator()
+        self.validator = validator if validator is not None \
+            else AnswerValidator(max_combo=max_combo)
         self.validator_on = validator_on
         self.session = session
 

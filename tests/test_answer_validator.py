@@ -86,6 +86,34 @@ def test_non_numeric_text_needs_no_validation(trusted):
     assert v.ok                                              # 无数字 → 无可幻觉
 
 
+# ---- §9.2-2 派生链：语义守卫样本 + 性能悬崖 --------------------------------
+
+
+def test_derived_difference_and_triple_sum_pass():
+    """重写守卫样本：大数相消（两值差）与三值和必须照常放行——
+    求值方式无论怎么改，这两类合法派生不得丢失。"""
+    v = AnswerValidator()
+    assert v.validate("距目标还差 1350000 元",
+                      {"target": 5_000_000.0, "achieved": 3_650_000.0}).ok
+    assert v.validate("三渠道合计 460",
+                      {"x": 100.0, "y": 150.0, "z": 210.0}).ok
+
+
+def test_derive_no_combinatorial_cliff_on_large_trusted_sets():
+    """§9.2-2 性能回归钉：可信集数百变量时拒答路径不得组合爆炸。
+    旧 O(n³) 枚举在 n=220 实测 ~2.5s 且随 n 三方恶化；上限取 1.2s——
+    远低于旧行为、远高于新实现预期（毫秒级），只锁「悬崖消失」。
+    拒答语义同时钉死：该数字确实不在闭包内。"""
+    import time
+
+    trusted = {f"v{i}": float(i) * 1.5 + 1.0 for i in range(220)}
+    t0 = time.perf_counter()
+    verdict = V.validate("该指标为 987654.321 元。", trusted)
+    dt = time.perf_counter() - t0
+    assert not verdict.ok
+    assert dt < 1.2
+
+
 # ---- 年份裸数字上下文（E/C 前置改进：先扩标定集 case 再改提取器） ----
 
 

@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-import itertools
+import bisect
 import re
 from dataclasses import dataclass, field
 
@@ -152,31 +152,95 @@ class AnswerValidator:
         return verdict
 
     def _derive(self, cands: list[float], vals: list[float]) -> str | None:
-        """在 ≤max_combo 个可信值的四则组合里找匹配（含百分比换算）。"""
-        pool = [v for v in vals if v != 0]
-        for size in range(1, self.max_combo + 1):
-            for combo in itertools.combinations_with_replacement(pool, size):
-                exprs = self._combo_exprs(combo)
-                for label, value in exprs:
-                    if any(self.close(c, value) for c in cands):
-                        return label
-        # 百分比语义：n ≈ a/b*100
-        for a in pool:
-            for b in pool:
-                if b != 0 and any(self.close(c, a / b * 100) for c in cands):
-                    return f"({a:g}/{b:g})*100"
-        return None
+        """在 ≤max_combo 个可信值的四则组合里找匹配（含百分比换算）。
 
-    def _combo_exprs(self, combo: tuple[float, ...]) -> list[tuple[str, float]]:
-        out: list[tuple[str, float]] = []
-        labels = "+".join(f"{v:g}" for v in combo)
-        out.append((labels, sum(combo)))
-        if len(combo) == 2:
-            a, b = combo
-            out.append((f"{a:g}*{b:g}", a * b))
-            # 减/除是对称枚举：组合按字典序生成，正差值可能只出现在反方向
-            out.append((f"{a:g}-{b:g}", a - b))
-            out.append((f"{b:g}-{a:g}", b - a))
-            out.append((f"{a:g}/{b:g}", a / b if b != 0 else float("inf")))
-            out.append((f"{b:g}/{a:g}", b / a if a != 0 else float("inf")))
-        return out
+        §9.2-2 性能重构：由 O(n³) 组合枚举改为「目标反演」——加减与乘可解出
+        另一操作数的精确容差区间（expr−c 恰为 ±(b−b*)，偏差不随量级放大），
+        二分定位；三值和降为 O(n²)·二分；除法经比值区间反解，区间退化
+        （目标比 ≈0）时回退线性扫。所有命中一律回到 close() 精确复核，
+        窗口只做超集预筛——语义与审计标签格式与旧实现保持一致。
+        max_combo > 3 按 3 处理（旧实现对 size ≥ 3 的组合也仅做求和）。
+        """
+        pool = sorted({v for v in vals if v != 0})
+        if not pool or self.max_combo < 1:
+            return None
+        eps = self.eps
+
+        def in_window(center: float, half: float) -> list[float]:
+            lo_i = bisect.bisect_left(pool, center - half)
+            hi_i = bisect.bisect_right(pool, center + half)
+            return pool[lo_i:hi_i]
+
+        # size 1：单值直查
+        for v in pool:
+            if any(self.close(c, v) for c in cands):
+                return f"{v:g}"
+
+        if self.max_combo >= 2:
+            for c in cands:
+                w = eps * (1.0 + abs(c)) * 2.0     # 命中操作数的必然超集窗口
+                for a in pool:
+                    # 加减：|a±b−c| ≤ ε·max(1,|a±b|) ⇔ b 落精确区间
+                    for b in in_window(c - a, w):
+                        if self.close(c, a + b):
+                            return f"{a:g}+{b:g}"
+                    for b in in_window(a - c, w):
+                        if self.close(c, a - b):
+                            return f"{a:g}-{b:g}"
+                    for b in in_window(a + c, w):
+                        if self.close(c, b - a):
+                            return f"{b:g}-{a:g}"
+                    # 乘：ab−c = a(b−c/a)，区间半宽 w/|a|；|a| 过小时回退线性扫
+                    if abs(a) > 2 * eps:
+                        for b in in_window(c / a, w / abs(a)):
+                            if self.close(c, a * b):
+                                return f"{a:g}*{b:g}"
+                    else:
+                        for b in pool:
+                            if self.close(c, a * b):
+                                return f"{a:g}*{b:g}"
+                    # 除 a/b=c：比值 x 必落 [c−w, c+w]（引理见 docstring），反解 b
+                    # 的区间端点；区间跨 0（目标比≈0）时回退线性扫。
+                    # 除 b/a=c：b=a·x 是线性映射，区间直接精确可得。
+                    lo_x, hi_x = c - w, c + w
+                    if lo_x <= 0 <= hi_x:
+                        for b in pool:
+                            if self.close(c, a / b):
+                                return f"{a:g}/{b:g}"
+                    else:
+                        e1, e2 = a / lo_x, a / hi_x
+                        mid, half = (e1 + e2) / 2, abs(e1 - e2) / 2 + 1e-9
+                        for b in in_window(mid, half):
+                            if self.close(c, a / b):
+                                return f"{a:g}/{b:g}"
+                    for b in in_window(a * c, w * abs(a)):
+                        if self.close(c, b / a):
+                            return f"{b:g}/{a:g}"
+
+        if self.max_combo >= 3:
+            # 三值和：固定两值后第三值的区间仍是精确的（和差同规则）
+            for c in cands:
+                w = eps * (1.0 + abs(c)) * 2.0
+                for i, a in enumerate(pool):
+                    for b in pool[i:]:
+                        partial = a + b
+                        for d in in_window(c - partial, w):
+                            if self.close(c, partial + d):
+                                return f"{a:g}+{b:g}+{d:g}"
+
+        # 百分比语义：n ≈ a/b*100（等价于比值命中 c/100）
+        for c in cands:
+            cp = c / 100.0
+            w = eps * (max(1.0, abs(cp)) + max(1.0, abs(c))) * 2.0 / 100.0
+            for a in pool:
+                lo_x, hi_x = cp - w, cp + w
+                if lo_x <= 0 <= hi_x:
+                    for b in pool:
+                        if self.close(c, a / b * 100):
+                            return f"({a:g}/{b:g})*100"
+                else:
+                    e1, e2 = a / lo_x, a / hi_x
+                    for b in in_window((e1 + e2) / 2, abs(e1 - e2) / 2 + 1e-9):
+                        if self.close(c, a / b * 100):
+                            return f"({a:g}/{b:g})*100"
+        return None

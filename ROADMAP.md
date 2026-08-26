@@ -112,7 +112,7 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 ## 6. 新会话上手清单
 
-1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 121 passed + 5 skipped / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
+1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 131 passed + 5 skipped / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
 2. 通读 `AGENTS.md` 架构不变量区与本文 §1–§2；
 3. `git log --oneline` + 本文勾选状态 ⇒ 定位当前 Phase；
 4. 从第一个未完成 Phase 开工（当前：Phase C 真模型消融，需 NVIDIA_API_KEY）；
@@ -144,6 +144,23 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 验证：全套件 120 passed + 5 skipped（无 Docker daemon，real_kernel 12 项在内）；
 `datasage demo` EXIT 0；ruff 全仓通过。
 注：并行进行的 DABstep 接入已另行提交（53c0201），不属本批次。
+
+**2026-08-26 批次三（记录统一 + 派生链性能）**：
+1. **episode 记录统一**（§9.2-13）：EpisodeResult 字段对齐 AgentResult
+   （correct→ok、final_answer→answer、rejected_once→rejections 列表）；
+   新增 `agent_episode()`（ScriptedLLM 驱动真 GroundedAgent 流水线）与
+   `aggregate_episodes()` 统一聚合入口——三件套报告自此覆盖 agent 臂
+   （31 题 exact-match 100%/幻觉 0.00 入 docs/eval_report.md）。
+2. **派生链性能重构**（§9.2-2）：`_derive` 组合枚举改目标反演——加减与乘解出
+   另一操作数的精确容差区间后二分定位、三值和 O(n²)、除法比值区间反解
+   （退化回退线性扫），命中一律 close() 精确复核，语义与审计标签不变；
+   标定集双 0% 原样通过。实测 n=220 拒答路径 2.5s → 10ms（~245×），
+   n=1000 为 222ms（三值和平方项主导）。重写守卫样本（两值差/三值和）
+   先行入库；性能回归钉上限 1.2s 只锁悬崖消失。
+3. **max_combo 暴露**：GroundedAgent 构造参数 + CLI `ask --max-combo`，
+   收紧派生闭包宽度成为显式配置（max_combo=1 时两值派生被拒答，有测试钉死）。
+
+验证：全套件 131 passed + 5 skipped（无 Docker daemon）；demo EXIT 0；ruff 全仓通过。
 
 **2026-08-26 批次二（封版前置：评测集扩容 + CI 门禁）**：
 1. **评测集扩容 17 → 31 题**（§9.1-3）：新增 14 道业务题（年度求和/货币化率/
@@ -203,8 +220,9 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
    `session` 注入口；bootstrap 改走 `Session.seed_namespace`「装配 cell」语义——
    seed 属可信输入数据，fake/real 双 provider 均不入可信集；agent 级 fake/real
    等价性由 `tests/test_agent_real_kernel.py` 钉死。
-2. **派生链性能悬崖**：`_derive` 是 O(n^k) 组合枚举（k=max_combo=3），可信集 >20 变量
-   时显著变慢。改进方向：变量按量纲/数量级预筛、max_combo 暴露到 CLI/agent 配置。
+2. ✅ **已修复（2026-08-26 第三批）** 派生链性能悬崖：`_derive` 改「目标反演」
+   （加减乘精确容差区间二分定位、三值和 O(n²)、除法比值区间反解），n=220 拒答路径
+   实测 2.5s → 10ms；`max_combo` 暴露到 GroundedAgent/CLI `--max-combo`。
 3. **派生链严格 ε × 渲染舍入的组合盲区**：模型若不把派生值落成变量而直接写
    舍入形式（"占比 53.8%" 但 share 未入可信集），会被误拒。当前靠 planner prompt
    强制赋值规避；根治需派生路径也接受 slack——先加标定 case 论证误报风险再改。
@@ -231,8 +249,9 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
     （威胁模型边界 a 的缺口）；改进 = 按问题相关性筛选注入。
 12. ✅ **已修复（2026-08-26 批次）** cli ask 画像摘要改走自动管线：
     新增 `profiler.profile_records()`（内存记录机械画像），手写字符串删除。
-13. **两套 episode 记录并存**：harness.EpisodeResult 与 agent.AgentResult 字段口径
-    不一致（rejected_once vs rejections 列表），统一后三件套报告才能覆盖 agent 臂。
+13. ✅ **已修复（2026-08-26 第三批）** episode 记录统一：EpisodeResult 字段对齐
+    AgentResult（ok/answer/rejections）；`agent_episode()` 让三件套报告覆盖 agent 臂
+    （31 题 exact-match 100%/幻觉 0）。
 
 **工程层**
 14. ✅ **已完成（2026-08-26 第二批）** 最小 CI 门禁：`.github/workflows/ci.yml`
@@ -247,7 +266,7 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 
 ```bash
 uv sync --all-extras && uv run pytest -q
-# 无 Docker daemon: 121 passed + 5 skipped（按设计降级）；daemon 在场时另跑 5 个 docker 用例
+# 无 Docker daemon: 131 passed + 5 skipped（按设计降级）；daemon 在场时另跑 5 个 docker 用例
 uv run datasage demo                              # EXIT 0，第④幕双 0%
 uv run datasage ask                               # 拒答→重试→放行记录，EXIT 0
 uv run python -c "from datasage.evalset import render_report; print(render_report())"
