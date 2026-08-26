@@ -50,7 +50,7 @@ def demo() -> None:
     console.rule("[bold]2. ★ 幻觉拦截：答案数字 ×1.07「美化」→ 拒答[/bold]")
     task = TASKS[0]
     good = run_episode(task, validator_on=True)
-    console.print(f"[green]✓ grounded 答案通过:[/green] {good.final_answer}")
+    console.print(f"[green]✓ grounded 答案通过:[/green] {good.answer}")
     tampered_text = "上季度总 GMV 为 1337500 元。"      # 1250000 × 1.07
     verdict = AnswerValidator().validate(tampered_text, trusted)
     status = "[red]拦截[/red]" if not verdict.ok else "[red]漏放[/red]"

@@ -118,20 +118,25 @@ def build_eval_tasks() -> list[Task]:
 
 
 def render_report(n_base: int = 3) -> str:
-    """三件套报告 markdown：exact-match / 幻觉数值率 / ON-OFF 消融。"""
-    from .harness import TASKS, evaluate
+    """三件套报告 markdown：exact-match / 幻觉数值率 / ON-OFF 消融 + agent 臂。"""
+    from .harness import TASKS, agent_episode, aggregate_episodes, evaluate
 
     base = list(TASKS)[:n_base]
     tasks = base + build_eval_tasks()
     off = evaluate(validator_on=False, tasks=tasks)
     on = evaluate(validator_on=True, tasks=tasks)
+    # agent 臂（§9.2-13）：真 GroundedAgent 流水线跑全量题，与 scripted 臂同表
+    agent_arm = aggregate_episodes(
+        [agent_episode(t, validator_on=True) for t in tasks])
     lines = [
         "# 业务风评测集报告（Phase E-lite）",
         "",
         f"- 规模: {len(tasks)} 题（GMV/留存/转化等业务口径），"
         "gold 由内核计算而非人工拍定；",
         "- exact-match 免 LLM-judge（归一化后精确比对）；幻觉数值率按题均计；",
-        "- OFF 臂模拟「美化」幻觉注入（×1.07），ON 臂走 AnswerValidator 硬门禁。",
+        "- OFF 臂模拟「美化」幻觉注入（×1.07），ON 臂走 AnswerValidator 硬门禁；",
+        "- agent 臂 = ScriptedLLM 驱动真 GroundedAgent 流水线"
+        "（静态门禁→内核→校验器），与 scripted 臂统一口径。",
         "",
         "| 配置 | 题数 | exact match | 题均幻觉数值 | 平均轮次 |",
         "|---|---|---|---|---|",
@@ -139,10 +144,14 @@ def render_report(n_base: int = 3) -> str:
         f"| {off.avg_hallucinated_numbers:.2f} | {off.avg_rounds:.2f} |",
         f"| validator ON | {on.n} | {on.exact_match_rate:.0%} "
         f"| {on.avg_hallucinated_numbers:.2f} | {on.avg_rounds:.2f} |",
+        f"| validator ON（agent 臂） | {agent_arm.n} | "
+        f"{agent_arm.exact_match_rate:.0%} "
+        f"| {agent_arm.avg_hallucinated_numbers:.2f} | {agent_arm.avg_rounds:.2f} |",
         "",
         f"> ON 臂 exact-match {on.exact_match_rate:.0%} vs OFF 臂 "
         f"{off.exact_match_rate:.0%}；OFF 臂幻觉数 {off.avg_hallucinated_numbers:.2f}"
-        f" vs ON 臂 {on.avg_hallucinated_numbers:.2f}。",
+        f" vs ON 臂 {on.avg_hallucinated_numbers:.2f}；"
+        f"agent 臂 exact-match {agent_arm.exact_match_rate:.0%}。",
         "> 复现: `python -c \"from datasage.evalset import render_report;"
         "print(render_report())\"`（离线确定性）。",
         "",

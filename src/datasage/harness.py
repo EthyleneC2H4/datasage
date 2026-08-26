@@ -27,12 +27,18 @@ class Task:
 
 @dataclass
 class EpisodeResult:
+    """单题 episode 记录——字段口径与 agent.AgentResult 统一（§9.2-13）：
+    ok / answer / rounds / rejections 列表。correct/final_answer/rejected_once
+    旧名退役；hallucinated_numbers 是评测侧指标，agent 臂由校验器对最终答案
+    计数补齐，两臂因此可同表聚合出报告。
+    """
+
     qid: str
-    correct: bool
+    ok: bool
     hallucinated_numbers: int
-    rejected_once: bool = False
     rounds: int = 1
-    final_answer: str = ""
+    rejections: list[str] = field(default_factory=list)
+    answer: str = ""
 
 
 TASKS = [
@@ -90,19 +96,21 @@ def run_episode(task: Task, validator_on: bool) -> EpisodeResult:
     validator = AnswerValidator()
 
     answer = _render(task, session)
-    rejected = False
+    rejections: list[str] = []
     rounds = 1
     if validator_on:
         verdict = validator.validate(answer, session.trusted.values())
         if not verdict.ok:
             # 拒答 → 重试：直接传原始浮点值重渲染（消除格式歧义来源）再校验
-            rejected = True
+            rejections.append(
+                f"round{rounds}: {verdict.reasons[0]} 未匹配={verdict.unmatched}")
             rounds = 2
             answer = task.answer_template.format(**dict(session.kernel.namespace))
             verdict2 = validator.validate(answer, session.trusted.values())
             if not verdict2.ok:
                 return EpisodeResult(task.qid, False,
-                                     len(verdict2.unmatched), rejected, rounds, answer)
+                                     len(verdict2.unmatched), rounds,
+                                     rejections, answer)
     else:
         # 无护栏臂：模拟「美化」幻觉——把全部数字替换为 ×1.07 版本直接出答案
         hallucinated = {k: v * 1.07 for k, v in session.kernel.namespace.items()}
@@ -114,7 +122,41 @@ def run_episode(task: Task, validator_on: bool) -> EpisodeResult:
         if not AnswerValidator().validate(tok, session.trusted.values()).ok
     )
     return EpisodeResult(task.qid, exact_match(answer, task.gold), hall,
-                         rejected, rounds, answer)
+                         rounds, rejections, answer)
+
+
+def agent_episode(task: Task, validator_on: bool = True) -> EpisodeResult:
+    """agent 臂 episode（§9.2-13 解锁）：ScriptedLLM 驱动真 GroundedAgent 走
+    完整流水线（planner 静态门禁 → 内核执行 → answer → 校验器硬门禁），把
+    AgentResult 折算成统一口径的 EpisodeResult。OFF 臂脚本化 ×1.07 美化答案，
+    与 scripted 臂消融语义一致；全程离线确定性。"""
+    from .agent import GroundedAgent
+    from .llm import ScriptedLLM
+
+    probe = Session()
+    probe.run(task.code)                        # 预演拿命名空间供脚本化作答
+    ns = probe.kernel.namespace
+    if validator_on:
+        scripted_answer = task.answer_template.format(**ns)
+    else:
+        scripted_answer = task.answer_template.format(
+            **{k: v * 1.07 for k, v in ns.items()})
+    agent = GroundedAgent(
+        ScriptedLLM([f"```python\n{task.code}```", scripted_answer]),
+        validator_on=validator_on,
+    )
+    res = agent.ask(task.question)
+    hall = sum(
+        1
+        for tok in extract_numbers(res.answer)
+        if not AnswerValidator().validate(tok, res.trusted_values).ok
+    )
+    return EpisodeResult(qid=task.qid,
+                         ok=res.ok and exact_match(res.answer, task.gold),
+                         hallucinated_numbers=hall,
+                         rounds=res.rounds,
+                         rejections=list(res.rejections),
+                         answer=res.answer)
 
 
 @dataclass
@@ -126,13 +168,21 @@ class SuiteReport:
     episodes: list[EpisodeResult] = field(default_factory=list)
 
 
-def evaluate(validator_on: bool, tasks: list[Task] | None = None) -> SuiteReport:
-    eps_results = [run_episode(t, validator_on) for t in (tasks or TASKS)]
-    n = len(eps_results)
+def aggregate_episodes(episodes: list[EpisodeResult]) -> SuiteReport:
+    """统一口径的聚合入口：scripted 臂与 agent 臂（或任意混合）同表出报告。"""
+    n = len(episodes)
+    if n == 0:
+        return SuiteReport(n=0, exact_match_rate=0.0,
+                           avg_hallucinated_numbers=0.0, avg_rounds=0.0)
     return SuiteReport(
         n=n,
-        exact_match_rate=sum(e.correct for e in eps_results) / n,
-        avg_hallucinated_numbers=sum(e.hallucinated_numbers for e in eps_results) / n,
-        avg_rounds=sum(e.rounds for e in eps_results) / n,
-        episodes=eps_results,
+        exact_match_rate=sum(e.ok for e in episodes) / n,
+        avg_hallucinated_numbers=(sum(e.hallucinated_numbers for e in episodes) / n),
+        avg_rounds=sum(e.rounds for e in episodes) / n,
+        episodes=list(episodes),
     )
+
+
+def evaluate(validator_on: bool, tasks: list[Task] | None = None) -> SuiteReport:
+    return aggregate_episodes(
+        [run_episode(t, validator_on) for t in (tasks or TASKS)])

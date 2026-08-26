@@ -133,4 +133,60 @@ def test_validator_off_ships_hallucinated_numbers():
 
 def test_episode_rejection_retry_rounds():
     res = run_episode(TASKS[0], validator_on=True)
-    assert res.correct and res.rounds >= 1
+    assert res.ok and res.rounds >= 1
+
+
+# ---- §9.2-13 episode 记录统一：harness 与 agent 同口径 -----------------------
+
+
+def test_episode_result_field_contract_unified_with_agent():
+    """口径统一契约：EpisodeResult 字段名与 AgentResult 对齐
+    （ok / answer / rounds / rejections 列表）；correct/final_answer/
+    rejected_once 布尔旧名退役，杜绝两套词汇并存。"""
+    import dataclasses
+
+    from datasage.harness import EpisodeResult
+
+    names = {f.name for f in dataclasses.fields(EpisodeResult)}
+    assert {"qid", "ok", "hallucinated_numbers", "rounds",
+            "rejections", "answer"} <= names
+    assert not names & {"correct", "final_answer", "rejected_once"}
+
+
+def test_agent_episode_runs_real_pipeline_and_hits_gold():
+    """agent 臂接入三件套：ScriptedLLM 驱动真 GroundedAgent 流水线
+    （静态门禁→内核执行→校验器），产出统一 EpisodeResult。ON 臂全绿。"""
+    from datasage.evalset import build_eval_tasks
+    from datasage.harness import agent_episode
+
+    ep = agent_episode(build_eval_tasks()[0], validator_on=True)
+    assert ep.ok and ep.hallucinated_numbers == 0 and ep.rounds == 1
+    assert not ep.rejections
+
+
+def test_agent_episode_off_arm_ships_hallucinated_answer():
+    """agent 臂 OFF（祈祷组）：校验器关闭时 ×1.07 美化答案直接出——
+    exact-match 崩塌且幻觉计数 >0，与 scripted 臂同一指标口径。"""
+    from datasage.evalset import build_eval_tasks
+    from datasage.harness import agent_episode
+
+    ep = agent_episode(build_eval_tasks()[0], validator_on=False)
+    assert not ep.ok and ep.hallucinated_numbers > 0
+
+
+def test_aggregate_episodes_accepts_mixed_arms():
+    """聚合助手吃统一 EpisodeResult 列表——scripted 与 agent 两臂可同表出报告。"""
+    from datasage.evalset import build_eval_tasks
+    from datasage.harness import agent_episode, aggregate_episodes
+
+    eps = [agent_episode(t, validator_on=True) for t in build_eval_tasks()[:3]]
+    report = aggregate_episodes(eps)
+    assert report.n == 3 and report.exact_match_rate == 1.0
+    assert report.avg_hallucinated_numbers == 0.0
+
+
+def test_render_report_includes_agent_arm():
+    from datasage.evalset import render_report
+
+    md = render_report()
+    assert "agent 臂" in md
