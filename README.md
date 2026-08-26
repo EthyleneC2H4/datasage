@@ -1,150 +1,257 @@
-# DataSage —— 沙箱数据分析 Agent：让答案里的每个数字都有出处（grounded answers）
+<div align="center">
 
-> 面试 30 秒版：数据分析 Agent 最大的事故不是答错，是**把编的数字说得像真的一样**
-> （×1.07「美化」、凭空占比、张冠李戴的口径）。DataSage 把「可信」做成**架构约束**而不是
-> 提示词约定：只有内核 `execute_result` 绑定的变量进入可信集合；最终答案里的每个数字
-> 必须命中可信集，或可追溯为可信值的算术组合（派生链审计）——否则拒答并触发重试。
-> 校验器自身可靠性由 **60 例标定集**量化：误报率 0%、漏报率 0%。
-> 双轨制：FakeKernel/FakeSandbox 离线确定性路径永远保留；真 Jupyter 内核、Docker
-> 沙箱池、DuckDB 下推、Nemotron 真 LLM 闭环均已实装。
+# 🧭 DataSage
+
+**A sandboxed data-analysis agent where every number in the answer has provenance.**
+
+Trust as an *architecture constraint* — not a prompt convention.
+
+[![CI](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml/badge.svg)](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Tests](https://img.shields.io/badge/tests-143%20passing-brightgreen)
+![Calibration](https://img.shields.io/badge/calibration-60%20cases%20%C2%B7%20dual%200%25-blueviolet)
+
+**English** · [简体中文](README.zh-CN.md)
+
+</div>
+
+---
+
+## Why DataSage
+
+The most expensive failure mode in LLM data analysis is not a wrong answer — it is a
+**fabricated number delivered with total confidence**: a ×1.07 "beautified" metric, an
+invented market share, a figure copied from the prompt instead of computed from the data.
+Asking the model nicely ("please don't alter the numbers") is prayer, not engineering.
+
+DataSage makes trust a structural property of the pipeline:
+
+1. **Trusted-source boundary.** Of the four Jupyter iopub message types, only
+   `execute_result` bindings enter `TrustedValues`. Printed stdout (`stream`) is never
+   trusted — unstructured text is precisely where hallucinations breed.
+2. **Code-side gate.** LLM-generated analysis code must pass a restricted-subset AST
+   whitelist (no imports, attribute access, lambdas, f-strings, or loop statements;
+   calls limited to 8 safe builtins). Untrusted code never reaches the kernel —
+   dunder-chain escapes and `open`/`exec` are unconstructible.
+3. **Answer-side gate.** Every number in the final answer is extracted, normalized
+   (thousand separators / currency / percent / scientific notation), and checked against
+   the trusted set — or against an arithmetic **derivation chain** over ≤3 trusted values
+   (audited combinationally). Anything unmatched → **reject with reasons → retry**.
+4. **Guardrails with numbers.** A guardrail without measured error rates is a vibe.
+   A 60-case calibration set (30 should-pass / 30 should-block, seeded with real-model
+   transcripts) quantifies the validator at **0% false positives · 0% false negatives**.
+
+### Caught on camera (real-model ablation, v1.0)
+
+31 tasks × validator OFF/ON with `nemotron-3-ultra-free` (free tier) driving both
+planner and answerer. Both arms cited **"the tax rate is 13%"** in their final answer —
+a number from the task description that was never computed by the kernel, hence never
+trusted:
+
+| Arm | What happened |
+|---|---|
+| Validator **OFF** | Shipped `13%` straight to the user — the run's **only** hallucinated number |
+| Validator **ON** | Rejected (`unmatched=['13%']`), retried with the reason fed back, answered cleanly from kernel output in round 2 |
+
+Prompt constraints didn't stop the slip. The architecture turned it into an interceptable,
+auditable event. Full transcript analysis: [`docs/eval_report.md`](docs/eval_report.md).
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Q["❓ Question"] --> PL["Planner LLM<br/>(profile summary + question)"]
+    PL --> G["Restricted-DSL static gate<br/>AST whitelist · single source of truth"]
+    G --> K(["Kernel execution<br/>FakeKernel ⇄ real jupyter_client"])
+    K -- "stream / display_data / error" --> X["⛔ never trusted"]
+    K -- "execute_result only ★" --> TV[("TrustedValues")]
+    TV -- "trusted variable names" --> AL["Answer LLM"]
+    AL --> V{"AnswerValidator"}
+    V -- "every number ∈ trusted set<br/>or ≤3-value derivation chain" --> OK["✅ grounded answer"]
+    V -- "unmatched number" --> RJ["🚫 reject + reason"] -- retry --> AL
+```
+
+**Engines are interchangeable without loosening the boundary:** FakeKernel (offline,
+deterministic), a real Jupyter kernel (`datasage[kernel]`), a Docker sandbox pool
+(`datasage[sandbox]`), and DuckDB pushdown (`datasage[pushdown]`) all register results
+through the same `execute_result`-equivalent protocol.
+
+## Quick Start
 
 ```bash
-uv sync && uv run pytest -q        # 全部测试离线通过（真内核/Docker 测试按环境自动启用）
-uv run datasage demo               # 六幕演示，EXIT 0 即通过
-uv run datasage ask "总 GMV 是多少？" --offline   # grounded agent：拒答→重试→放行全记录
-uv run datasage profile data.csv   # 数据画像 + 路由决策
-uv run datasage attribute          # 波动归因三方法对照
+git clone https://github.com/EthyleneC2H4/datasage.git
+cd datasage
+uv sync                        # core deps: typer + rich only
+uv run pytest -q               # full suite; offline by design (extras auto-enable more)
+uv run datasage demo           # six-act demo — EXIT 0 = pass (act ④ shows dual-0% calibration)
+uv run datasage ask "What was total GMV?" --offline   # grounded agent, deterministic demo
+uv run datasage profile data.csv                      # profiling + engine routing
+uv run datasage attribute                             # LMDI / Shapley / naive comparison
+```
 
-# 可选集成 extra（核心依赖保持 typer/rich）
+<details>
+<summary><b>Deterministic reject → retry → accept transcript</b> (real <code>ask --offline</code> output)</summary>
+
+```text
+─────────────────────────── Grounded Agent 执行记录 ────────────────────────────
+问题: What was total GMV?
+生成代码（受限子集静态门禁通过）:
+total = sum(r['gmv'] for r in rows)
+  拒答 round1: 1 个数字不在可信集合及其派生闭包内 未匹配=['1774.6']
+轮次: answer=2, planner=1
+可信集: {'total': 1658.5}
+✓ grounded 最终答案: 总 GMV 为 1658.5 元。
+```
+
+Round 1 tried `1774.6` (= truth × 1.07, the classic "beautification"). The validator
+caught it, explained why, and the model recovered with the kernel-computed `1658.5`.
+(CLI output is Chinese-first.)
+
+</details>
+
+### Optional integrations (extras keep the core lean)
+
+```bash
 uv sync --extra kernel --extra sandbox --extra pushdown
-# 真模型闭环（免费端点，key 只从环境变量读）：
-# export NVIDIA_API_KEY=...   && uv run datasage ask "..." --no-offline
-# export OPENCODE_API_KEY=... && uv run datasage ask "..." --no-offline --backend zen  # 免费白名单
+uv run pytest -q               # Docker / real-kernel tests activate when available
 ```
 
-## 为什么是这个项目：kill 幻觉数字
+### Real-model loop — free endpoints only
 
-LLM 分析数据的典型失败链：内核算对了 → 答案渲染时模型「顺手」改写数字
-（凑整、美化、口径漂移）。现有做法靠提示词「请勿修改数字」——那是祈祷。
-DataSage 的立场：
-
-1. **可信源边界 = 架构边界**。iopub 四类消息里，只有 `execute_result` 进入
-   `TrustedValues`；`stream`（print/stdout）永远不入可信集——print 出来的字符串
-   未经结构化解析，恰是幻觉温床。校验器不信任任何 prompt 里出现过数字的来源。
-2. **代码侧门禁**。LLM 生成的分析代码先过受限子集 AST 白名单
-   （禁 import/属性访问/lambda/f-string/循环语句，调用仅限 8 个安全内建），
-   不可信代码永不直接入内核——dunder 链逃逸与 `open`/`exec` 无从构造。
-3. **答案侧守门**。`AnswerValidator` 对答案文本逐个提取数字（支持千分位/货币符号/
-   百分号/科学计数法），归一化后比对可信集；不中则在 ≤3 个可信值的四则组合 +
-   百分比换算里找**派生链**（组合式记入审计日志）；仍不中 → 拒答 → 重试
-   （失败原因回传模型）。容差含两类诚实豁免：相对 ε=1e-6 浮点噪声 +
-   按答案自身显示精度的舍入容差（±0.5·末位单位）——篡改仍必拦，由标定集守卫钉死。
-4. **护栏自身要有数字**。「有护栏」不如「护栏误报率/漏报率已知」高一个置信级：
-    60 例标定集（30 应放行 / 30 应拦截，含真模型实录语料）实测双 0%（见 `datasage/calibration.py`）。
-
-## 威胁模型（MVP 边界，诚实口径）
-
-| # | 攻击面 | MVP 处置 | 明确不管 |
-|---|--------|----------|----------|
-| a | 原始数据进 prompt 泄隐私 | 画像摘要 + 采样 head（大表走采样画像），行数据不出本机边界 | 多租户隔离 |
-| b | 答案数字被改写 | 可信集 + 派生链 + ε/舍入容差校验，拦截即拒答重试 | 语义级篡改（口径替换但数值巧合合法） |
-| c | 代码执行副作用 | 受限 DSL 静态门禁 + FakeKernel ast 白名单 + Docker 无网络只读沙箱（实测隔离有测试） | gVisor 级内核逃逸 |
-| d | 归因结论拍脑袋 | LMDI 无残差恒等式 / Shapley 效率公理 / naive 顺序伪影对照 | 因果推断（相关≠因果在 README 声明） |
-
-## 模块地图
-
-```
-src/datasage/
-├── kernel_capture.py   ★ 内核代理：iopub 四类消息捕获 → execute_result 才入可信集
-│                         （FakeKernel = 受限 DSL 微型求值器）
-├── real_kernel.py        jupyter_client 真内核（datasage[kernel]）：user_expressions
-│                         结构化变量绑定；error 断 cell 对齐；超时 interrupt→重启链
-├── restricted.py       ★ 受限分析子集单一来源：静态门禁 = 替身强制执行 = 同一份白名单
-├── answer.py           ★ 幻觉数值校验器：归一化协议 / 相对 ε + 显示精度舍入容差 /
-│                         ≤3 值派生链审计 / 年份上下文识别
-├── calibration.py      ★ 60 例自检标定集：量化误报率/漏报率（双 0%，30/30 对称）
-├── attribution.py        LMDI 加法分解（Σcᵢ=Y₁−Y₀ 无残差）/ Shapley 全排列精确枚举 /
-│                         naive_sequential 顺序伪影对照组
-├── profiler.py           stdlib csv 画像 + 大表路由（>100MB 切 DuckDB 下推）
-│                         + profile_csv_sampled 大表采样画像（不全量驻留）
-├── pushdown.py           DuckDB 下推实装：画像 schema 机械翻译列裁剪+聚合 SQL，
-│                         结果以 execute_result 等价物登记进 TrustedValues
-├── bench_duckdb.py       >100MB 合成基准：pandas 全量 vs duckdb 下推（子进程峰值内存）
-├── sandbox_pool.py       容器热池 mini（FakeSandbox，离线默认回退）
-├── docker_pool.py        Docker 热池（datasage[sandbox]）：WARM/COLD 实测延迟 + 无网络/
-│                         只读挂载隔离验证
-├── llm.py                免费档端点：NVIDIA Nemotron + opencode zen 免费白名单
-│                         （付费 ID 构造期即拒；urllib 零依赖）+ ScriptedLLM 替身
-├── agent.py            ★ GroundedAgent：planner → 静态门禁 → 内核执行 → answer →
-│                         AnswerValidator 硬门禁 → 拒答带原因重试
-├── harness.py            评测三件套：exact-match 免 LLM-judge + 幻觉数值率 + on/off 消融
-└── evalset.py            业务风评测集（31 题）：gold 由内核计算而非人工拍定
-```
-
-## 关键设计取舍（面试追问点）
-
-- **为什么是 kernel proxy 而不是 CodeAct？** CodeAct 让模型自由写代码再读输出，
-  数字从 stdout 回流时已经失去结构。kernel proxy 反过来：变量绑定发生在内核侧，
-  校验器只信结构化的 `execute_result` 消息——信任的建立点前移到协议层，
-  而不是事后用另一个 LLM 去「检查」另一个 LLM（那只是把幻觉问题换个位置）。
-- **百分号双语义**：`24%` 同时给 `[0.24, 24]` 两组候选值——刻意用小概率漏报风险
-  换误报率下降的取舍，由标定集兜底量化。
-- **容差的两种诚实豁免**：ε=1e-6 相对口径容忍浮点求和顺序漂移；
-  舍入容差 ±0.5·10^(-显示小数位)·单位 容忍模板格式化（`53.8%` 是 0.538461… 的诚实
-  渲染）。两者都由 bad guard 样本钉死不放走篡改（差 11 元必拦、差 1 分必拦）。
-- **受限 DSL 单一来源**：静态门禁（agent 生成代码入真内核前）与替身强制执行
-  （FakeKernel）共用同一份白名单——两套规则必然漂移，一份规则才能测试钉死。
-- **下推结果走同一可信协议**：DuckDB 查询结果以 execute_result 等价物登记——
-  「内核算的数」与「下推查的数」在校验器眼里无差别，可信源边界不因引擎松动。
-- **exact-match 免 LLM-judge**：评测端同样不信 LLM 判官，归一化后精确比对。
-
-## 沙箱延迟（Phase B 实测）
-
-| 口径 | 固定演示值（Fake） | 实测（Docker Desktop 28.5.1 / macOS arm64） |
-|---|---|---|
-| WARM（热池取出+健康确认 exec） | 180 ms | p50 ≈ 50–56 ms |
-| COLD（create+start+首次 exec 就绪） | 2400 ms | 中位 ≈ 210–295 ms |
-
-统计全部来自真实 acquire 序列（`docker_pool.stats()`）；无 Docker 环境自动回退 Fake 路径。
-
-## 大文件基准（Phase D，docs/benchmark_duckdb.md）
-
-500 万行 / 131 MB 确定性合成 CSV，净额分组聚合：
-**pandas 全量 1.05 s / 541 MB 峰值 vs duckdb 下推 0.29 s / 126 MB**（3.6× 快、4.3× 省内存；
-duckdb threads=4 + memory_limit=512MB 受控配置，列类型由画像 schema 机械翻译）。
-
-## 评测三件套（docs/eval_report.md）
-
-31 题业务风评测集（GMV/留存/转化/毛利/CAC/ROI 等口径，gold 由内核计算）：
-validator ON 臂 exact-match 100% / 题均幻觉 0.00；OFF 臂（×1.07 美化注入）
-exact-match 0% / 题均幻觉 1.00。离线确定性可复现。
-
-## 测试
+DataSage has a hard **no-paid-API red line**: real models only through verified-$0
+endpoints, keys read exclusively from environment variables.
 
 ```bash
-uv run pytest -q   # 全套件（有 Docker daemon 约 34s 额外耗时；无: 5 项按设计 skip）
-                   # 覆盖：内核捕获 / 真内核等价性 / 校验器 / 标定集 / 归因 /
-                   # 画像·热池·harness / 下推 / Docker 池 / 受限DSL / agent / CLI / 评测集
+export NVIDIA_API_KEY=...       # NVIDIA-hosted Nemotron (free endpoint)
+uv run datasage ask "..." --no-offline
 
-# marker 分层（§9.2-15）：按需收窄回路
-uv run pytest -m "not docker"                       # 跳过 Docker 池测试（省约 34s）
-uv run pytest -m "not docker and not real_kernel"   # 纯离线快速回路（秒级）
-uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_calibration
+export OPENCODE_API_KEY=...     # opencode zen free tier — structurally whitelisted:
+uv run datasage ask "..." --no-offline --backend zen   # paid model IDs rejected at construction
 ```
 
-招牌断言：`test_validator_zero_false_rates_on_calibration`（60 例双 0%）、
-`test_stream_is_not_trusted`（print 不入可信集）、
-`test_fake_real_trusted_set_equivalence_on_gmv_code`（fake/real 可信集口径一致）、
-`test_naive_order_artifact_exists`（同一数据换顺序 naive 归因翻转）。
+`llm.ZEN_FREE_MODELS` is a structural gate, not documentation: constructing a client
+with any model ID outside the verified-free list raises immediately.
 
-## 路线图
+## Results
 
-已完成（详见 ROADMAP.md 进度区）：真内核接入 ✅ / Docker 沙箱池实测 ✅ /
-DuckDB 下推+基准 ✅ / 受限 DSL+Agent 离线闭环 ✅ / 评测集扩展 ✅。
+All numbers below are committed, reproducible artifacts — see
+[`docs/eval_report.md`](docs/eval_report.md) and [`docs/benchmark_duckdb.md`](docs/benchmark_duckdb.md).
 
-v1.0 封版门禁已全清（2026-08-26）：真模型消融完成——nemotron-3-ultra-free
-31 题 × OFF/ON 双臂，ON 臂幻觉 0、OFF 臂漏出 1 个无出处数字被 ON 臂拦截
-（实录见 `docs/eval_report.md` 真模型节）；标定集 60 例含真模型实录语料。
-剩 README 终版核对与 `git tag v1.0`。
+**Validator calibration** (60 cases, 30/30 symmetric, incl. real-model corpus):
 
-MIT License.
+| Cases | Should-pass accepted | Should-block blocked | False positives | False negatives |
+|---|---|---|---|---|
+| 60 | 30/30 | 30/30 | **0%** | **0%** |
+
+**Business eval suite** (31 tasks, gold computed by the kernel — no human-pinned answers,
+no LLM judge):
+
+| Arm | Exact match | Avg hallucinated numbers/task | Rounds |
+|---|---|---|---|
+| Scripted, validator OFF (×1.07 injection) | 0% | 1.00 | 1.00 |
+| Scripted, validator ON | 100% | 0.00 | 1.00 |
+
+**Real-model ablation** (`nemotron-3-ultra-free`, 31 tasks × OFF/ON):
+
+| Arm | Answers shipped | Exact match | Hallucinated numbers | Episode failures |
+|---|---|---|---|---|
+| OFF | 31 (100%) | 96.8% | **1** | 0 |
+| ON | 30 (96.8%) | 93.5% | **0** | 1 |
+
+ON trades ~3 points of exact match (one retry round + one transient episode failure)
+for **zero unprovenanced numbers leaving the system**.
+
+**Large-file benchmark** (5M rows / 131 MB synthetic CSV, grouped aggregation):
+
+| Engine | Time | Peak memory |
+|---|---|---|
+| pandas full load | 1.05 s | 541 MB |
+| DuckDB pushdown | 0.29 s (**3.6×**) | 126 MB (**4.3× less**) |
+
+**Sandbox pool latency** (Docker Desktop 28.5.1 / macOS arm64): WARM p50 ≈ 50–56 ms,
+COLD median ≈ 210–295 ms — measured from real acquire sequences, replacing fixed demo values.
+
+**External anchor**: a rule-based code-gen baseline on [Adyen DABstep](https://huggingface.co/datasets/adyen/DABstep)
+scores EM 30% on the dev split with **zero hallucinated numbers** — evidence the pipeline
+runs on real, messy data, not just synthetic fixtures.
+
+## Design Decisions Worth Stealing
+
+- **Kernel proxy, not CodeAct.** With CodeAct, numbers flow back through stdout and have
+  already lost their structure. Here, binding happens kernel-side; the validator trusts
+  only structured `execute_result` messages. Trust is established at the protocol layer —
+  not by using another LLM to double-check an LLM (which just relocates the hallucination).
+- **Percent dual-semantics.** `24%` yields candidates `[0.24, 24]` — a deliberate trade of
+  a small miss risk for fewer false blocks, quantified by the calibration set.
+- **Two honest tolerance exemptions.** Relative ε=1e-6 absorbs float summation-order drift;
+  display-precision rounding slack (±0.5 last-digit unit) accepts honest template rendering
+  (`53.8%` is an honest rendering of 0.538461…). Guard cases pin both shut against tampering.
+- **Single-source restricted DSL.** The agent's static gate and the FakeKernel's enforcement
+  share one whitelist module — two rule sets always drift; one rule set can be tested shut.
+- **Attribution identities as contracts.** LMDI satisfies Σcᵢ = Y₁−Y₀ with zero residual;
+  Shapley satisfies efficiency. `naive_sequential` ships deliberately broken as a control —
+  its order artifact is the demonstration material, so don't "fix" it.
+
+## Honest Threat Model (MVP scope)
+
+| Attack surface | Handled | Explicitly out of scope |
+|---|---|---|
+| Raw data leaking into prompts | Profile summaries + sampled heads; rows stay local | Multi-tenant isolation |
+| Numbers rewritten in the answer | Trusted set + derivation chains + ε/slack tolerances | Semantic swaps where a wrong formula yields a coincidentally valid number |
+| Code execution side effects | Restricted DSL + AST gate + networkless read-only Docker sandbox | gVisor-class kernel escapes |
+| Attribution conclusions pulled from thin air | Identity-based decompositions + naive control group | Causal inference (correlation ≠ causation, by declaration) |
+
+Known limitations and tech debt are tracked publicly in
+[`ROADMAP.md` §9](ROADMAP.md) — nothing swept under the rug.
+
+## Project Layout
+
+```text
+src/datasage/
+├── kernel_capture.py   ★ kernel proxy: iopub capture → execute_result enters TrustedValues
+├── real_kernel.py        real jupyter_client kernel (user_expressions binding, error-cuts-cell)
+├── restricted.py       ★ restricted DSL — one whitelist shared by gate and enforcement
+├── answer.py           ★ hallucinated-number validator (normalization, tolerances, derivations)
+├── calibration.py      ★ 60-case self-check: dual 0% error rates
+├── attribution.py        LMDI / Shapley / naive-sequential control
+├── profiler.py           CSV profiling, sampling profiles, engine routing (>100MB → DuckDB)
+├── pushdown.py           DuckDB pushdown via the same trusted-values protocol
+├── sandbox_pool.py       container hot pool (offline fake default)
+├── docker_pool.py        Docker hot pool: measured WARM/COLD latency, isolation tests
+├── llm.py                free-tier clients (Nemotron, zen whitelist) + ScriptedLLM stand-in
+├── agent.py            ★ GroundedAgent: plan → gate → execute → answer → validate → retry
+├── harness.py            eval trio: exact-match + hallucination rate + on/off ablation
+├── evalset.py            31-task business eval suite (kernel-computed gold)
+├── dabstep.py            Adyen DABstep connector + rule-based baseline
+└── cli.py                Typer CLI: demo / ask / profile / attribute / dabstep
+```
+
+★ = the modules that carry the thesis.
+
+## Development
+
+```bash
+uv run pytest -q                                      # full suite
+uv run pytest -m "not docker and not real_kernel"     # pure-offline fast path
+uv run ruff check .                                   # lint (line-length 100)
+uv run datasage demo                                  # EXIT 0 gate before every commit
+```
+
+Signature tests worth reading first:
+`test_validator_zero_false_rates_on_calibration` · `test_stream_is_not_trusted` ·
+`test_fake_real_trusted_set_equivalence_on_gmv_code` · `test_naive_order_artifact_exists`.
+CI runs the identical offline gate (ruff + pytest + demo EXIT 0) on every push to `main`.
+
+Engineering conventions and architectural invariants live in [`AGENTS.md`](AGENTS.md);
+the phase-by-phase build log lives in [`ROADMAP.md`](ROADMAP.md).
+
+## Status
+
+**v1.0** tagged (`a151d22`, 2026-08-26). Phases A–E complete: real kernel, Docker pool,
+real-model closed loop, DuckDB pushdown, eval suite + reports. Phase F (multi-turn
+follow-ups, MCP server, gVisor) is sketched in the roadmap.
+
+## License
+
+[MIT](LICENSE)

@@ -19,7 +19,7 @@ def _root() -> None:
 
 @app.command()
 def demo() -> None:
-    """五幕演示：可信源 → 拦截篡改 → 派生链放行 → 校验器自检 → 归因对照。"""
+    """六幕演示：可信源 → 拦截篡改 → 派生链放行 → 校验器自检 → 归因对照 → 消融。"""
     from .answer import AnswerValidator
     from .calibration import evaluate_validator
     from .harness import TASKS, evaluate, run_episode

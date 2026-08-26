@@ -1,6 +1,6 @@
 [project]
 name = "datasage"
-version = "0.1.0"
+version = "1.0.0"
 description = "Sandboxed data-analysis agent with grounded answers: execute_result-trusted values, hallucinated-number validator with calibration, LMDI/Shapley attribution."
 readme = "README.md"
 requires-python = ">=3.11"
