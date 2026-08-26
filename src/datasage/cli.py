@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import enum as _enum
+
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -69,7 +71,7 @@ def demo() -> None:
         extra = f"；派生审计: {v.derivations}" if v.derivations else ""
         console.print(f"{mark} 「{text}」 [dim]({note}){extra}[/dim]")
 
-    console.rule("[bold]4. 校验器自检：50 例标定集（误报率/漏报率）[/bold]")
+    console.rule("[bold]4. 校验器自检：60 例标定集（误报率/漏报率）[/bold]")
     report = evaluate_validator()
     table = Table()
     for col in ("样例数", "应放行通过", "应拦截拦截", "误报率", "漏报率"):
@@ -151,15 +153,28 @@ def attribute() -> None:
         console.print(f"{name:10s} contrib={res.contributions} residual={res.residual:.2e}")
 
 
+class Backend(str, _enum.Enum):
+    """真模型端点选择：两者都是免费档（AGENTS.md 免费红线）。"""
+
+    nemotron = "nemotron"
+    zen = "zen"
+
+
 @app.command()
 def ask(question: str = typer.Argument("总 GMV 是多少？"),
         offline: bool = typer.Option(True, help="True=ScriptedLLM 离线确定性演示；"
-                                              "False=真模型（需 NVIDIA_API_KEY）"),
+                                              "False=真模型"),
+        backend: Backend = typer.Option(Backend.nemotron, "-b", "--backend",
+                                        help="真模型免费端点：nemotron（需 "
+                                             "NVIDIA_API_KEY）或 zen 免费档"
+                                             "（需 OPENCODE_API_KEY）"),
+        model: str = typer.Option("", help="模型 ID；zen 仅接受免费白名单"
+                                        "（llm.ZEN_FREE_MODELS），付费 ID 构造期拒绝"),
         max_combo: int = typer.Option(3, help="校验器派生闭包宽度上限"
                                            "（§9.2-2；收紧后多值派生会被拒答）")) -> None:
     """Grounded Agent 端到端：问题 → 受限代码 → 内核执行 → 校验守门答案。"""
     from .agent import GroundedAgent
-    from .llm import NemotronClient, ScriptedLLM
+    from .llm import NemotronClient, ScriptedLLM, ZenClient
     from .profiler import profile_records
 
     rows_ns = {
@@ -182,11 +197,16 @@ def ask(question: str = typer.Argument("总 GMV 是多少？"),
             good_answer,
         ])
     else:
-        if not NemotronClient.available():
-            console.print(f"[red]缺少 {NemotronClient.__module__} 所需环境变量 "
-                          "NVIDIA_API_KEY[/red]（免费托管端点，禁止付费 API）")
+        client_cls = NemotronClient if backend is Backend.nemotron else ZenClient
+        if not client_cls.available():
+            console.print(f"[red]缺少环境变量 {client_cls.API_KEY_ENV}"
+                          "[/red]（免费档端点，禁止付费 API）")
             raise typer.Exit(2)
-        llm = NemotronClient()
+        try:
+            llm = client_cls(model=model) if model else client_cls()
+        except RuntimeError as exc:              # zen 免费白名单构造期拒绝等
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(2) from exc
 
     agent = GroundedAgent(llm, profile_summary=profile, max_combo=max_combo)
     res = agent.ask(question, bootstrap_namespace=rows_ns)

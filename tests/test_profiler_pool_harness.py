@@ -190,3 +190,101 @@ def test_render_report_includes_agent_arm():
 
     md = render_report()
     assert "agent 臂" in md
+
+
+# ---- §9.1-1 真模型消融臂：real_llm_episode / run_real_ablation ----------------
+# 测试全程 ScriptedLLM 打桩（离线确定性）；真 backend 只在实跑时经 CLI 注入。
+
+
+def test_real_llm_episode_runs_pipeline_and_profile_carries_seed_values():
+    """真模型臂：probe 出任务命名空间作 bootstrap 种子（不入可信集），planner
+    提示的数据画像携带种子取值——与生产 ask 流程同一装配语义。"""
+    from datasage.harness import TASKS, real_llm_episode
+    from datasage.llm import ScriptedLLM
+
+    llm = ScriptedLLM(["```python\nmine = q1 + q2\n```",
+                       "上半年合计 GMV 为 650000 元。"])
+    ep = real_llm_episode(TASKS[1], llm)
+    assert ep.ok and ep.hallucinated_numbers == 0 and ep.rounds == 1
+    first_user = next(m.content for m in llm.calls[0] if m.role == "user")
+    assert "q1" in first_user and "300000" in first_user
+
+
+def test_real_llm_episode_off_arm_ships_hallucinated_answer():
+    """OFF（祈祷组）真模型口径：校验器关闭时美化数字直接出答案，
+    exact-match 崩塌且幻觉计数 >0——消融分叉在真流水线上同样成立。"""
+    from datasage.harness import TASKS, real_llm_episode
+    from datasage.llm import ScriptedLLM
+
+    llm = ScriptedLLM(["```python\nmine = q1 + q2\n```",
+                       "上半年合计 GMV 为 695500 元。"])       # 650000 × 1.07
+    ep = real_llm_episode(TASKS[1], llm, validator_on=False)
+    assert not ep.ok and ep.hallucinated_numbers >= 1
+
+
+def test_run_real_ablation_writes_transcripts_and_reports(tmp_path):
+    """双臂跑批：ON/OFF 各出 SuiteReport，逐题 JSONL 落盘供标定集采语料
+    （§9.1-2），记录字段足以还原每题的代码/答案/拒答轨迹。"""
+    import json
+
+    from datasage.harness import Task, run_real_ablation
+    from datasage.llm import ScriptedLLM
+
+    vals = [(300000.0, 350000.0), (120.5, 80.25), (9.9, 0.1)]
+    tasks = [
+        Task(qid=f"h{i}", question="两项合计是多少？",
+             code=f"x = {a!r}\ny = {b!r}\ns = x + y\n",
+             answer_template="{s}", gold=a + b)
+        for i, (a, b) in enumerate(vals)
+    ]
+
+    def factory(validator_on: bool):
+        responses = []
+        for a, b in vals:
+            total = a + b
+            shown = total if validator_on else total * 1.07
+            responses += ["```python\ntotal = x + y\n```", f"合计为 {shown} 元。"]
+        return ScriptedLLM(responses)
+
+    reports = run_real_ablation(tasks, factory, tmp_path)
+    assert set(reports) == {"on", "off"}
+    assert reports["on"].n == len(tasks) and reports["on"].exact_match_rate == 1.0
+    assert reports["off"].exact_match_rate < 1.0
+    lines = (tmp_path / "transcripts_on.jsonl").read_text().splitlines()
+    assert len(lines) == len(tasks)
+    rec = json.loads(lines[0])
+    assert {"qid", "arm", "question", "code", "answer", "ok_agent", "correct",
+            "hallucinated_numbers", "rounds", "rejections"} <= set(rec)
+
+
+def test_run_real_ablation_survives_per_episode_failure(tmp_path):
+    """单题异常（如限流重试耗尽）不得炸整批：该题记为失败 episode 并在
+    transcript 里带 error 字段，其余题照常完成。"""
+    import json
+
+    from datasage.harness import Task, run_real_ablation
+    from datasage.llm import ScriptedLLM
+
+    vals = [(1.0, 2.0), (3.0, 4.0), (5.0, 6.0)]
+    tasks = [
+        Task(qid=f"h{i}", question="两项合计是多少？",
+             code=f"x = {a!r}\ny = {b!r}\ns = x + y\n",
+             answer_template="{s}", gold=a + b)
+        for i, (a, b) in enumerate(vals)
+    ]
+
+    def factory(validator_on: bool):
+        # 只给前两题的脚本：第三题队列耗尽抛 AssertionError
+        responses = []
+        for a, b in vals[:2]:
+            responses += ["```python\ntotal = x + y\n```", f"合计为 {a + b} 元。"]
+        return ScriptedLLM(responses)
+
+    reports = run_real_ablation(tasks, factory, tmp_path)
+    assert reports["on"].n == 3                       # 三题都有记录
+    assert reports["on"].exact_match_rate < 1.0       # 第三题失败计入
+    lines = (tmp_path / "transcripts_on.jsonl").read_text().splitlines()
+    assert len(lines) == 3
+    last = json.loads(lines[-1])
+    assert last["ok_agent"] is False and last.get("error")
+    assert json.loads(lines[0])["correct"] is True    # 好题不受殃及

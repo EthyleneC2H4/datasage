@@ -1,8 +1,9 @@
-"""校验器自检标定集（提案 §4.1.3）：50 例已知判定，量化误报率/漏报率。
+"""校验器自检标定集（提案 §4.1.3）：60 例已知判定，量化误报率/漏报率。
 
 「护栏本身的可靠性有数字」比「有护栏」高一个置信级。
-构造：25 例应放行（格式变体 + 容差内浮点噪声 + 合法派生链）
-    + 25 例应拦截（越容差篡改 / 凭空数字 / 比例失真）。
+构造：30 例应放行（格式变体 + 容差内浮点噪声 + 合法派生链 + 真模型表述形态）
+    + 30 例应拦截（越容差篡改 / 凭空数字 / 比例失真 + 真实滑点形态）。
+2026-08-26 §9.1-2 扩容：real-corpus 样例取自 nemotron-3-ultra-free 消融实录。
 """
 
 from __future__ import annotations
@@ -102,8 +103,44 @@ def build_cases() -> list[Case]:
     for i, (text, note) in enumerate(rounded_bad):
         cases.append(Case(f"bad-rounded-guard-{i}", text, T2, False, note))
 
-    # 补足 25 例应放行：批量生成变体
-    extra_good = 25 - sum(1 for c in cases if c.expect_pass)
+    # ---- 应放行：真模型表述形态（§9.1-2，nemotron-3-ultra-free 实录）----
+    # 源自 2026-08-26 真模型消融 transcripts 的诚实答案形态——
+    # 浮点尾数/全精度引用/百分比渲染/CJK 无空格/裸比率都必须放行。
+    T_WOW = {"growth": 0.072}
+    T_YOY = {"growth": 0.2755}
+    real_good = [
+        ("float-suffix", "上季度总 GMV 为 1250000.0。", T,
+         "真模型浮点尾数渲染（1250000.0）"),
+        ("full-precision", "客单价（平均订单金额）为24.03846153846154。", T2,
+         "全精度浮点原样引用（实录形态）"),
+        ("percent-render", "GMV 同比增长了 27.55%。", T_YOY,
+         "比率的百分比渲染（0.2755→27.55%）"),
+        ("cjk-adjacent", "上季度支付转化率为0.034。", T, "CJK 紧邻无空格数字"),
+        ("raw-ratio", "本周 GMV 环比增长了 0.072。", T_WOW,
+         "裸比率表述（不换算百分比）"),
+    ]
+    for slug, text, trusted, note in real_good:
+        cases.append(Case(f"good-real-{slug}", text, trusted, True,
+                          f"真模型语料: {note}"))
+
+    # ---- 应拦截：真实滑点形态（与上面诚实形态一一镜像）----
+    real_bad = [
+        ("context-citation", "税率为 13%。", T,
+         "引用题干上下文数字（真模型实录滑点：seed 不入可信集）"),
+        ("near-miss-pct", "环比增长了 7.3%。", T_WOW,
+         "近失百分比：0.073 vs 0.072 超舍入容差"),
+        ("full-precision-tamper", "客单价为 25.03846153846154。", T2,
+         "全精度同形篡改（+1.0 远超 ε）"),
+        ("float-suffix-tamper", "总 GMV 为 1337500.0。", T, "浮点同形 ×1.07 美化"),
+        ("scale-distortion", "本月净增用户为 23600.0。", T,
+         "尺度失真浮点形（≈users×3 但非组合可达精度）"),
+    ]
+    for slug, text, trusted, note in real_bad:
+        cases.append(Case(f"bad-real-{slug}", text, trusted, False,
+                          f"真模型语料守卫: {note}"))
+
+    # 补足 30 例应放行：批量生成变体
+    extra_good = 30 - sum(1 for c in cases if c.expect_pass)
     for i in range(extra_good):
         v = [T["total_gmv"], T["q1"], T["q2"], T["users"]][i % 4]
         cases.append(Case(
@@ -137,7 +174,7 @@ def build_cases() -> list[Case]:
     for i, (text, note) in enumerate(invented):
         cases.append(Case(f"bad-invent-{i}", text, T, False, note))
 
-    extra_bad = 50 - len(cases)
+    extra_bad = 60 - len(cases)
     base_bad = [1_250_050.0, 299_999.0, 350_500.0, 8_100.0, 0.05]
     for i in range(extra_bad):
         v = base_bad[i % len(base_bad)]

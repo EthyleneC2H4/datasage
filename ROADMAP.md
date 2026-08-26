@@ -25,7 +25,7 @@
 | `real_kernel.py` | ★ jupyter_client 真内核：user_expressions 结构化变量绑定；error 断 cell 对齐（idle 后恢复轮询）；超时 interrupt→重启链 | ✅ |
 | `restricted.py` | ★ 受限分析子集单一来源：agent 静态门禁 = FakeKernel 强制执行 = 同一白名单；攻击面样本钉死 | ✅ |
 | `answer.py` | ★ 幻觉数值校验器：归一化协议 / 相对 ε + 显示精度舍入容差 / 派生链审计 / 年份上下文识别 | ✅ |
-| `calibration.py` | ★ 50 例自检标定集：误报率/漏报率双 0%（25/25 对称） | ✅ |
+| `calibration.py` | ★ 60 例自检标定集：误报率/漏报率双 0%（30/30 对称，含真模型实录语料） | ✅ |
 | `attribution.py` | LMDI 加法分解 / Shapley 效率公理 / naive_sequential 顺序伪影对照 | ✅ |
 | `profiler.py` | stdlib csv 画像 + 大表路由 + profile_csv_sampled 采样画像（大表不全量驻留） | ✅ |
 | `pushdown.py` + `bench_duckdb.py` | DuckDB 下推实装：schema 机械翻译 SQL → execute_result 等价物入可信集；131MB 基准 pandas 1.05s/541MB vs duckdb 0.29s/126MB（docs/benchmark_duckdb.md） | ✅ |
@@ -34,12 +34,12 @@
 | `harness.py` / `evalset.py` | exact-match + 幻觉数值率 + on/off 消融；31 题业务风评测集 gold 由内核计算；docs/eval_report.md | ✅ |
 
 **已验证的招牌性质（不许退化）**：
-- 标定集 50 例双 0%（`test_calibration.py::test_validator_zero_false_rates_on_calibration`）——任何校验器改动先跑它；
+- 标定集 60 例双 0%（`test_calibration.py::test_validator_zero_false_rates_on_calibration`）——任何校验器改动先跑它；
 - stream 不入可信集（fake 与 real 内核各有测试钉死）——本项目的存在理由；
 - fake/real 可信集口径等价（GMV 代码双跑一致）；
 - 归因恒等式：LMDI Σcᵢ=Y₁−Y₀ 残差≈0；Shapley 效率公理；naive 的顺序伪影是对照组特性。
 
-**Mock 边界诚实清单**：真模型消融待 NVIDIA_API_KEY（ScriptedLLM 已覆盖全部闭环机制）；Docker 测试无 daemon 自动 skip；gVisor/MCP 在 Phase F。
+**Mock 边界诚实清单**：真模型消融已完成（2026-08-26 批次四，nemotron-3-ultra-free，数字见 docs/eval_report.md 真模型节）；Docker 测试无 daemon 自动 skip；gVisor/MCP 在 Phase F。
 
 ## 2. 硬约束（不可协商）
 
@@ -79,14 +79,14 @@
 **DoD 达成**：p50/p95 统计来自真实 acquire 序列；README 延迟表格换实测数字并注明环境。
 **实测**：WARM p50 50–56ms / COLD 中位 210–295ms（口径：热取=健康确认 exec；冷=create+start+首次 exec 就绪）。
 
-### Phase C：真实模型闭环（本项目从「机制证明」变「产品 demo」的一步）◐ 离线闭环完成，真模型消融待 key
+### Phase C：真实模型闭环（本项目从「机制证明」变「产品 demo」的一步）✅ 完成（2026-08-26 批次四真模型消融收尾）
 - [x] `agent.py`：planner prompt（输入=画像摘要+问题，输出=受限分析代码）+ answer 渲染 prompt（输入=变量名列表+问题，输出=模板答案）
 - [x] **代码生成走受限子集校验**：`restricted.py` 单一来源白名单（禁 import/属性访问/lambda/f-string/循环语句；调用仅限 8 个安全内建），FakeKernel 强制执行同一份——不可信代码永不直接入内核（攻击面样本测试钉死）
 - [x] answer 必须过 AnswerValidator；拒答→重试循环真实发生（retry 时把未匹配数字与原因回传模型）
 - [x] on/off 消融机制在 ScriptedLLM 上可复现（OFF 臂幻觉数字畅通出答案）；`datasage ask --offline` 产出拒答→重试→放行确定性日志
-- [ ] **真模型消融重跑**：NVIDIA_API_KEY 配置后执行 OFF（祈祷组）vs ON（架构组）双臂 + 标定集从真模型语料扩容
-**DoD 部分**：离线端到端演示已达成（问题→门禁→执行→grounded 答案→拒答重试全链路测试）；真模型段待 key。
-**实现备注**：llm.py 用 urllib 直连 OpenAI-compatible 端点（零新依赖）；key 只读 NVIDIA_API_KEY 环境变量。
+- [x] **真模型消融重跑**（2026-08-26 批次四）：opencode zen 免费档 nemotron-3-ultra-free，31 题 × OFF/ON 双臂——ON 臂 EM 93.5%/幻觉 0，OFF 臂 EM 96.8%/幻觉 1（唯一滑点「题干税率 13%」OFF 出仓、ON 被拦）；实录与免责口径见 docs/eval_report.md 真模型节
+**DoD 达成**：离线端到端演示 + 真模型双臂消融均完成（问题→门禁→执行→grounded 答案→拒答重试在真 LLM 上全程走通）。
+**实现备注**：llm.py 用 urllib 直连 OpenAI-compatible 端点（零新依赖）；key 只读 NVIDIA_API_KEY / OPENCODE_API_KEY 环境变量；zen 免费档由 ZEN_FREE_MODELS 白名单结构性门禁（付费 ID 构造期即拒）。
 
 ### Phase D：DuckDB 下推实装 ✅ 2026-08-25
 - [x] route 判定 duckdb 后真正走 SQL 下推：列裁剪 + 聚合下推生成（从画像 schema 机械翻译，类型映射 int→BIGINT/float→DOUBLE；表达式标识符白名单校验，不需要 NL→SQL）
@@ -95,11 +95,11 @@
 **DoD 达成**：基准表入库 docs/benchmark_duckdb.md；大文件路径与小文件路径在同一测试套件下确定性可测（小合成文件 + 参数化阈值）。
 **实现备注**：全量画像在大表上本身 GB 级驻留 → 新增 profile_csv_sampled/count_rows_fast 采样画像（基准公平性与大表可用性双收益）；duckdb 受控配置 threads=4 + memory_limit=512MB 脚注注明。
 
-### Phase E：评测集扩展 + 封版 ◐ E-lite 完成，封版待真模型消融
+### Phase E：评测集扩展 + 封版 ◐ 消融与扩容完成，封版待 README 终版核对 + tag
 - [x] 自建业务风评测集：**31 题**（GMV/留存/转化/毛利/CAC/ROI 等口径，gold 由内核计算而非人工拍定；2026-08-26 批次二自 17 题扩容），三件套报告 docs/eval_report.md（ON: exact 100%/幻觉 0.00；OFF: exact 0%/幻觉 1.00，扩容后双零保持）
 - [x] 年份等裸数字上下文的语义识别改进：先扩标定集 case（跑出 16% 漏报证据）再改提取器，维持双 0%；收窄口径（紧跟「年」才豁免）由 bad-year-guard 守卫钉死
 - [x] 渲染精度舍入容差（rounding_slack）：模板 :.1%/:.2f 诚实舍入不再误拦；边界样本「24.06 vs 24.038 必拦」「650001 必拦」进标定集
-- [ ] 真模型消融报告页 + 标定集从真模型语料扩容
+- [x] 真模型消融报告页（docs/eval_report.md 真模型节，含关键实录四条）+ 标定集从真模型语料扩容（50→60 例，30/30 对称，good/bad-real-* 取自实录形态，双 0% 保持）
 - [ ] README 数字区终版核对；`git tag v1.0`（诚实门禁：真模型消融完成才打）
 **DoD 部分**：评测集带生成脚本可复现 ✅；报告含招牌数字最新实测值 ✅；v1.0 tag 未打（依赖上项）。
 
@@ -112,7 +112,7 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 
 ## 6. 新会话上手清单
 
-1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 131 passed + 5 skipped / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
+1. `cd datasage && uv sync && uv run pytest -q && uv run datasage demo` —— 确认基线全绿（无 Docker daemon: 143 passed + 17 deselected / EXIT=0；真内核/Docker 测试按环境自动启用），重点看第④幕标定集表格的双 0%；
 2. 通读 `AGENTS.md` 架构不变量区与本文 §1–§2；
 3. `git log --oneline` + 本文勾选状态 ⇒ 定位当前 Phase；
 4. 从第一个未完成 Phase 开工（当前：Phase C 真模型消融，需 NVIDIA_API_KEY）；
@@ -160,7 +160,7 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 3. **max_combo 暴露**：GroundedAgent 构造参数 + CLI `ask --max-combo`，
    收紧派生闭包宽度成为显式配置（max_combo=1 时两值派生被拒答，有测试钉死）。
 
-验证：全套件 131 passed + 5 skipped（无 Docker daemon）；demo EXIT 0；ruff 全仓通过。
+验证：全套件 143 passed + 17 deselected（无 Docker daemon）；demo EXIT 0；ruff 全仓通过。
 
 **2026-08-26 批次二（封版前置：评测集扩容 + CI 门禁）**：
 1. **评测集扩容 17 → 31 题**（§9.1-3）：新增 14 道业务题（年度求和/货币化率/
@@ -171,6 +171,24 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 2. **最小 CI 门禁**（§9.2-14）：`.github/workflows/ci.yml`——uv sync + ruff +
    离线 pytest（`-m "not docker and not real_kernel"`）+ demo EXIT 0，与本地
    提交前门禁严格同口径；Docker/真内核测试按 mock-first 双轨制留在本地环境。
+
+**2026-08-26 批次四（真模型消融 + 标定集真语料扩容，§9.1-1/-2 全清）**：
+1. **zen 免费档接入**：`OpenAICompatClient` 基类抽出重试/退避机制，
+   新增 `ZenClient`——`ZEN_FREE_MODELS` 白名单结构性门禁（官方价目表核实 $0，
+   付费 ID 构造期即拒，红线从约定升级为架构）；请求带 datasage UA 过
+   Cloudflare（实测默认 python UA 被 403 error 1010 拦截）；CLI
+   `ask --backend zen --model <id>`，无 key/付费 ID 友好退出。
+2. **真模型消融**（§9.1-1）：`harness.real_llm_episode` / `run_real_ablation`
+   ——probe 命名空间整体作 bootstrap 种子（不入可信集），单题失败不炸整批、
+   transcript 增量落盘供采语料。nemotron-3-ultra-free 31 题 × 双臂串行 35min：
+   ON 臂 EM 93.5%/幻觉 0/1 例拒答重试恢复；OFF 臂 EM 96.8%/幻觉 1；
+   唯一 episode 失败根因 = reasoning 散文挤爆 planner token 预算（复跑第 2 次
+   即成，待办：planner max_tokens 提高）。
+3. **标定集真语料扩容**（§9.1-2）：50 → 60 例（30/30 对称），good-real-* /
+   bad-real-* 十例全取自实录形态（浮点尾数/全精度引用/CJK 无空格/裸比率/
+   百分比渲染 × 镜像守卫），双 0% 保持，demo 幕④ 显示 60|30|30|0%|0%。
+
+验证：143 passed + 17 deselected（纯离线）；demo EXIT 0；ruff 全仓通过。
 
 **对本方案的修订**（执行中确认的改进）：
 1. **年份上下文改进从 E 提前为 C 的前置**——真模型答案必然带「2024 年」表述，
@@ -185,30 +203,33 @@ NL→SQL 的开放域 Text2SQL 竞赛向优化（我们做的是「答案守门�
 5. **采样画像 profile_csv_sampled**：全量画像在大表上 GB 级驻留（基准实测），
    既污染基准公平性也违背大表初衷，属 Phase D 实装时必须解决的前置缺陷。
 
-**v1.0 封版门禁（诚实口径）**：NVIDIA_API_KEY 配置 → 真模型 ON/OFF 双臂消融 +
-真语料标定扩容 → 评测集补至 30–50 题 → README 终版核对 → tag v1.0。此前不打 tag。
+**v1.0 封版门禁（诚实口径）**：~~NVIDIA_API_KEY 配置 → 真模型 ON/OFF 双臂消融 +
+真语料标定扩容 → 评测集补至 30–50 题~~（前三项已完成，2026-08-26 批次二/四）→
+剩 README 终版核对 → tag v1.0。此前不打 tag。
 
-## 8. 完成度总览（截至 commit `37086ee`，2026-08-25）
+## 8. 完成度总览（截至 2026-08-26 批次四）
 
-**基线门禁**：94 tests 全绿（真内核/Docker 按环境自动启用）；`datasage demo` EXIT 0；
-ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
+**基线门禁**：143 passed + 17 deselected 全绿（真内核/Docker 按环境自动启用）；`datasage demo` EXIT 0；
+ruff 通过；标定集 60 例双 0%；全程离线确定性可复现。
 
 | Phase | 完成度 | 关键实测产出 |
 |---|---|---|
 | A 真内核 | ✅ 100% | fake/real 可信集等价测试；error 断 cell 对齐；user_expressions 绑定协议 |
 | B Docker 池 | ✅ 100% | WARM p50 50–56ms / COLD 中位 210–295ms（Docker Desktop 28.5.1/macOS arm64）；无网络+只读隔离有测试 |
-| C 模型闭环 | ◐ ~70% | 受限 DSL 门禁 + Agent 全流水线 + 拒答重试闭环全部离线确定性达成；真模型消融待 key |
+| C 模型闭环 | ✅ 100% | 受限 DSL 门禁 + Agent 全流水线 + 拒答重试闭环；真模型双臂消融完成（ON 幻觉 0 / OFF 幻觉 1，实录见 eval_report） |
 | D DuckDB 下推 | ✅ 100% | 131MB 基准：pandas 1.05s/541MB vs duckdb 0.29s/126MB；结果走 TrustedValues 协议 |
-| E 评测+封版 | ◐ ~60% | 17 题评测集（gold 内核计算）+ 三件套报告；年份豁免 + 舍入容差两项校验器改进；30–50 题与 tag 待办 |
+| E 评测+封版 | ◐ ~90% | 31 题评测集 + 三件套报告 + 真模型消融报告页；60 例标定集（含真语料）；剩 README 终版核对 + tag |
 | F 可选深化 | 未开工 | 多轮追问 / MCP server / gVisor / FastAPI |
 
 ## 9. 待办与已知缺陷清单（诚实清单，供后续接手者按序领取）
 
 ### 9.1 v1.0 封版阻塞项
 
-1. **真模型消融**（Phase C 尾巴）：`export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline`；
-   OFF 臂（仅 system prompt 约束）vs ON 臂（校验器硬门禁）双臂重跑，无论结果如实报告。
-2. **标定集从真模型语料扩容**：采集中文口语化表述新 case，维持 25/25 对称与双 0%。
+1. ✅ **已完成（2026-08-26 批次四）** 真模型消融：opencode zen 免费档
+   `nemotron-3-ultra-free`（白名单门禁），31 题 × OFF/ON 双臂如实报告——
+   ON 臂 EM 93.5%/幻觉 0，OFF 臂 EM 96.8%/幻觉 1；详见 docs/eval_report.md。
+2. ✅ **已完成（2026-08-26 批次四）** 标定集真语料扩容：50 → 60 例，
+   30/30 对称与双 0% 保持，样例取自实录表述形态及其镜像守卫。
 3. ✅ **已完成（2026-08-26 第二批）** 评测集扩容：17 → 31 题，沿用「gold 由内核计算」
    纪律，ON 臂 exact-match 100%/幻觉 0 与 OFF 臂崩塌由测试钉死。
 4. 以上完成后 README 终版核对 → `git tag v1.0`。
@@ -266,7 +287,7 @@ ruff 通过；标定集 50 例双 0%；全程离线确定性可复现。
 
 ```bash
 uv sync --all-extras && uv run pytest -q
-# 无 Docker daemon: 131 passed + 5 skipped（按设计降级）；daemon 在场时另跑 5 个 docker 用例
+# 无 Docker daemon: 143 passed + 17 deselected（按设计降级）；daemon 在场时另跑 5 个 docker 用例
 uv run datasage demo                              # EXIT 0，第④幕双 0%
 uv run datasage ask                               # 拒答→重试→放行记录，EXIT 0
 uv run python -c "from datasage.evalset import render_report; print(render_report())"

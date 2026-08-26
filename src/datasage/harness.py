@@ -39,6 +39,7 @@ class EpisodeResult:
     rounds: int = 1
     rejections: list[str] = field(default_factory=list)
     answer: str = ""
+    code: str = ""                  # agent 产出代码（scripted 臂为空；对齐 AgentResult）
 
 
 TASKS = [
@@ -156,7 +157,7 @@ def agent_episode(task: Task, validator_on: bool = True) -> EpisodeResult:
                          hallucinated_numbers=hall,
                          rounds=res.rounds,
                          rejections=list(res.rejections),
-                         answer=res.answer)
+                         answer=res.answer, code=res.code)
 
 
 @dataclass
@@ -181,6 +182,81 @@ def aggregate_episodes(episodes: list[EpisodeResult]) -> SuiteReport:
         avg_rounds=sum(e.rounds for e in episodes) / n,
         episodes=list(episodes),
     )
+
+
+# ---- §9.1-1 真模型消融臂 ------------------------------------------------------
+# 语义注记（诚实口径）：probe 出的任务命名空间整体作 bootstrap 种子（含中间量
+# 与结论变量），与生产 ask 流程的装配语义一致；因此真模型臂考核的是「答案是否
+# 走可信链 + 校验器能否拦截幻觉/放行诚实表述」，不是规划智力（后者由 DABstep
+# 真实数据臂承担）。种子经 seed_namespace 前置校验，永不入可信集——结论必须
+# 经本轮内核 execute_result 才可被答案引用。
+
+def real_llm_episode(task: Task, llm, validator_on: bool = True) -> EpisodeResult:
+    """真模型臂单题 episode：planner 与 answer 都由传入 backend 驱动，
+    走完整 GroundedAgent 流水线（静态门禁→内核→校验器→拒答重试）。"""
+    from .agent import GroundedAgent
+
+    probe = Session()
+    probe.run(task.code)                        # 预演拿任务命名空间作种子
+    seeds = dict(probe.kernel.namespace)
+    profile = "可用变量与取值:\n" + "\n".join(
+        f"- {k} = {v!r}" for k, v in sorted(seeds.items()))
+    agent = GroundedAgent(llm, profile_summary=profile, validator_on=validator_on)
+    res = agent.ask(task.question, bootstrap_namespace=seeds)
+    hall = sum(
+        1
+        for tok in extract_numbers(res.answer)
+        if not AnswerValidator().validate(tok, res.trusted_values).ok
+    )
+    return EpisodeResult(qid=task.qid,
+                         ok=res.ok and exact_match(res.answer, task.gold),
+                         hallucinated_numbers=hall,
+                         rounds=res.rounds,
+                         rejections=list(res.rejections),
+                         answer=res.answer, code=res.code)
+
+
+def run_real_ablation(tasks: list[Task], llm_factory, out_dir) \
+        -> dict[str, SuiteReport]:
+    """OFF/ON 双臂跑批（§9.1-1）。llm_factory(validator_on) -> LLMBackend；
+    逐题 JSONL 落盘 out_dir/transcripts_{arm}.jsonl（增量写，限流中断不丢已
+    完成题），记录供 §9.1-2 标定集采真语料。"""
+    import json as _json
+    from pathlib import Path as _Path
+
+    out = _Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    reports: dict[str, SuiteReport] = {}
+    for arm, validator_on in (("on", True), ("off", False)):
+        llm = llm_factory(validator_on)
+        model_name = getattr(llm, "model", "scripted")
+        path = out / f"transcripts_{arm}.jsonl"
+        episodes: list[EpisodeResult] = []
+        with path.open("w", encoding="utf-8") as fh:
+            for task in tasks:
+                error: str | None = None
+                try:
+                    ep = real_llm_episode(task, llm, validator_on=validator_on)
+                except Exception as exc:    # 限流耗尽等：单题失败不炸整批
+                    error = f"{type(exc).__name__}: {exc}"
+                    ep = EpisodeResult(task.qid, False, 0, 0,
+                                       [f"episode 异常: {error}"], "")
+                episodes.append(ep)
+                fh.write(_json.dumps({
+                    "qid": task.qid, "arm": arm, "model": model_name,
+                    "question": task.question, "answer": ep.answer,
+                    "code": ep.code,
+                    # ok_agent=agent 层放行（返回了最终答案）；correct=exact-match，
+                    # 两者分离：OFF 臂 ok_agent 恒真但 correct 才是质量
+                    "ok_agent": bool(ep.answer.strip()),
+                    "correct": exact_match(ep.answer, task.gold),
+                    "hallucinated_numbers": ep.hallucinated_numbers,
+                    "rounds": ep.rounds, "rejections": list(ep.rejections),
+                    "error": error,
+                }, ensure_ascii=False) + "\n")
+                fh.flush()
+        reports[arm] = aggregate_episodes(episodes)
+    return reports
 
 
 def evaluate(validator_on: bool, tasks: list[Task] | None = None) -> SuiteReport:

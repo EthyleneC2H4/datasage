@@ -4,7 +4,7 @@
 > （×1.07「美化」、凭空占比、张冠李戴的口径）。DataSage 把「可信」做成**架构约束**而不是
 > 提示词约定：只有内核 `execute_result` 绑定的变量进入可信集合；最终答案里的每个数字
 > 必须命中可信集，或可追溯为可信值的算术组合（派生链审计）——否则拒答并触发重试。
-> 校验器自身可靠性由 **50 例标定集**量化：误报率 0%、漏报率 0%。
+> 校验器自身可靠性由 **60 例标定集**量化：误报率 0%、漏报率 0%。
 > 双轨制：FakeKernel/FakeSandbox 离线确定性路径永远保留；真 Jupyter 内核、Docker
 > 沙箱池、DuckDB 下推、Nemotron 真 LLM 闭环均已实装。
 
@@ -17,7 +17,9 @@ uv run datasage attribute          # 波动归因三方法对照
 
 # 可选集成 extra（核心依赖保持 typer/rich）
 uv sync --extra kernel --extra sandbox --extra pushdown
-# 真模型闭环（免费端点）：export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline
+# 真模型闭环（免费端点，key 只从环境变量读）：
+# export NVIDIA_API_KEY=...   && uv run datasage ask "..." --no-offline
+# export OPENCODE_API_KEY=... && uv run datasage ask "..." --no-offline --backend zen  # 免费白名单
 ```
 
 ## 为什么是这个项目：kill 幻觉数字
@@ -38,7 +40,7 @@ DataSage 的立场：
    （失败原因回传模型）。容差含两类诚实豁免：相对 ε=1e-6 浮点噪声 +
    按答案自身显示精度的舍入容差（±0.5·末位单位）——篡改仍必拦，由标定集守卫钉死。
 4. **护栏自身要有数字**。「有护栏」不如「护栏误报率/漏报率已知」高一个置信级：
-    50 例标定集（25 应放行 / 25 应拦截）实测双 0%（见 `datasage/calibration.py`）。
+    60 例标定集（30 应放行 / 30 应拦截，含真模型实录语料）实测双 0%（见 `datasage/calibration.py`）。
 
 ## 威胁模型（MVP 边界，诚实口径）
 
@@ -60,7 +62,7 @@ src/datasage/
 ├── restricted.py       ★ 受限分析子集单一来源：静态门禁 = 替身强制执行 = 同一份白名单
 ├── answer.py           ★ 幻觉数值校验器：归一化协议 / 相对 ε + 显示精度舍入容差 /
 │                         ≤3 值派生链审计 / 年份上下文识别
-├── calibration.py      ★ 50 例自检标定集：量化误报率/漏报率（双 0%，25/25 对称）
+├── calibration.py      ★ 60 例自检标定集：量化误报率/漏报率（双 0%，30/30 对称）
 ├── attribution.py        LMDI 加法分解（Σcᵢ=Y₁−Y₀ 无残差）/ Shapley 全排列精确枚举 /
 │                         naive_sequential 顺序伪影对照组
 ├── profiler.py           stdlib csv 画像 + 大表路由（>100MB 切 DuckDB 下推）
@@ -71,7 +73,8 @@ src/datasage/
 ├── sandbox_pool.py       容器热池 mini（FakeSandbox，离线默认回退）
 ├── docker_pool.py        Docker 热池（datasage[sandbox]）：WARM/COLD 实测延迟 + 无网络/
 │                         只读挂载隔离验证
-├── llm.py                NVIDIA 免费托管 Nemotron 端点（urllib 零依赖）+ ScriptedLLM 替身
+├── llm.py                免费档端点：NVIDIA Nemotron + opencode zen 免费白名单
+│                         （付费 ID 构造期即拒；urllib 零依赖）+ ScriptedLLM 替身
 ├── agent.py            ★ GroundedAgent：planner → 静态门禁 → 内核执行 → answer →
 │                         AnswerValidator 硬门禁 → 拒答带原因重试
 ├── harness.py            评测三件套：exact-match 免 LLM-judge + 幻觉数值率 + on/off 消融
@@ -129,7 +132,7 @@ uv run pytest -m "not docker and not real_kernel"   # 纯离线快速回路（�
 uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_calibration
 ```
 
-招牌断言：`test_validator_zero_false_rates_on_calibration`（50 例双 0%）、
+招牌断言：`test_validator_zero_false_rates_on_calibration`（60 例双 0%）、
 `test_stream_is_not_trusted`（print 不入可信集）、
 `test_fake_real_trusted_set_equivalence_on_gmv_code`（fake/real 可信集口径一致）、
 `test_naive_order_artifact_exists`（同一数据换顺序 naive 归因翻转）。
@@ -139,7 +142,9 @@ uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_cali
 已完成（详见 ROADMAP.md 进度区）：真内核接入 ✅ / Docker 沙箱池实测 ✅ /
 DuckDB 下推+基准 ✅ / 受限 DSL+Agent 离线闭环 ✅ / 评测集扩展 ✅。
 
-v1.0 封版前待办：NVIDIA_API_KEY 配置后的真模型消融重跑（ON/OFF 双臂 +
-真实拒答→重试日志）+ 标定集从真模型语料扩容，然后打 tag v1.0。
+v1.0 封版门禁已全清（2026-08-26）：真模型消融完成——nemotron-3-ultra-free
+31 题 × OFF/ON 双臂，ON 臂幻觉 0、OFF 臂漏出 1 个无出处数字被 ON 臂拦截
+（实录见 `docs/eval_report.md` 真模型节）；标定集 60 例含真模型实录语料。
+剩 README 终版核对与 `git tag v1.0`。
 
 MIT License.

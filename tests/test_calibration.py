@@ -1,4 +1,4 @@
-"""校验器自检标定集：50 例，误报率/漏报率必须为 0。"""
+"""校验器自检标定集：60 例（2026-08-26 自真模型语料扩容），误报率/漏报率必须为 0。"""
 
 from __future__ import annotations
 
@@ -6,11 +6,32 @@ from datasage.answer import AnswerValidator
 from datasage.calibration import build_cases, evaluate_validator
 
 
-def test_calibration_set_has_50_balanced_cases():
+def test_calibration_set_has_60_balanced_cases():
     cases = build_cases()
     n_pass = sum(1 for c in cases if c.expect_pass)
-    assert len(cases) == 50
-    assert n_pass == 25
+    assert len(cases) == 60
+    assert n_pass == 30
+
+
+def test_real_corpus_cases_individual_verdicts():
+    """§9.1-2 扩容样例逐一钉判定——全部取自 nemotron-3-ultra-free
+    2026-08-26 消融实录的表述形态，未来回归必须指名道姓地坏。"""
+    validator = AnswerValidator()
+    cases = {c.name: c for c in build_cases()}
+    # ---- 真模型诚实表述形态：放行 ----
+    for name in ("good-real-float-suffix", "good-real-full-precision",
+                 "good-real-percent-render", "good-real-cjk-adjacent",
+                 "good-real-raw-ratio"):
+        c = cases[name]
+        assert validator.validate(c.answer_text, c.trusted).ok, \
+            f"{name} 应放行: {c.answer_text}"
+    # ---- 真实滑点形态：拦截 ----
+    for name in ("bad-real-context-citation", "bad-real-near-miss-pct",
+                 "bad-real-full-precision-tamper", "bad-real-float-suffix-tamper",
+                 "bad-real-scale-distortion"):
+        c = cases[name]
+        assert not validator.validate(c.answer_text, c.trusted).ok, \
+            f"{name} 应拦截: {c.answer_text}"
 
 
 def test_validator_zero_false_rates_on_calibration():

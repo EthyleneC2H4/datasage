@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目定位
 
-DataSage：沙箱数据分析 Agent，核心目标是**让答案里的每个数字都有出处**。可信是架构约束而非提示词约定——只有内核 `execute_result` 进入可信集合；答案中每个数字必须命中可信集或可追溯为可信值的算术派生链，否则拒答并带原因重试。校验器可靠性由 50 例标定集量化（误报/漏报双 0%）。
+DataSage：沙箱数据分析 Agent，核心目标是**让答案里的每个数字都有出处**。可信是架构约束而非提示词约定——只有内核 `execute_result` 进入可信集合；答案中每个数字必须命中可信集或可追溯为可信值的算术派生链，否则拒答并带原因重试。校验器可靠性由 60 例标定集量化（误报/漏报双 0%，含真模型语料样例）。
 
 ## 文档地图（按序阅读）
 
@@ -18,7 +18,7 @@ DataSage：沙箱数据分析 Agent，核心目标是**让答案里的每个数�
 uv sync                                                  # 安装依赖（dev group 默认装齐，测试可跑）
 uv sync --extra kernel --extra sandbox --extra pushdown  # 真内核/Docker/DuckDB 集成 extras
 
-uv run pytest -q                                         # 全套件（无 Docker daemon: 131 passed + 5 skipped，按设计降级）
+uv run pytest -q                                         # 全套件（无 Docker daemon: 143 passed + 17 deselected，按设计降级）
 uv run pytest tests/test_calibration.py -q               # 单文件
 uv run pytest tests/test_calibration.py::test_validator_zero_false_rates_on_calibration   # 单测试
 uv run pytest -m "not docker and not real_kernel"        # 纯离线路径（Docker 测试约拖慢 34s）
@@ -32,6 +32,7 @@ uv run datasage attribute                                # LMDI/Shapley/naive �
 
 # 真模型闭环（免费端点，禁止付费 API）：key 只从环境变量读
 export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline
+export OPENCODE_API_KEY=... && uv run datasage ask "..." --no-offline --backend zen
 ```
 
 提交前门禁：`pytest` 全绿 + `datasage demo` EXIT 0 + ruff 通过。
@@ -62,15 +63,15 @@ export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline
 - **受限 DSL 单一来源**（`restricted.py`）：同一份白名单同时供 FakeKernel 强制执行与 agent 静态门禁使用。改白名单必须同时过两边的攻击面测试。
 - **下推同协议**（`pushdown.py`）：DuckDB 聚合结果以 execute_result 等价物登记进同一个 TrustedValues——换引擎不松动可信源边界。
 - **容差两种诚实豁免**（`answer.py`）：相对 ε=1e-6（浮点求和顺序漂移）+ `rounding_slack` 显示精度舍入容差（±0.5·末位单位，`53.8%` 是 0.538461 的诚实渲染）；派生链比对保持严格 ε 不加 slack。
-- **标定集**（`calibration.py`）：50 例（25 应放行 / 25 应拦截）自检误报率/漏报率，招牌断言 `test_validator_zero_false_rates_on_calibration`。
+- **标定集**（`calibration.py`）：60 例（30 应放行 / 30 应拦截）自检误报率/漏报率，招牌断言 `test_validator_zero_false_rates_on_calibration`；§9.1-2 起含 nemotron 实录语料样例。
 - **归因恒等式**（`attribution.py`）：LMDI Σcᵢ=Y₁−Y₀ 无残差；Shapley 效率公理；naive_sequential 的顺序伪影是刻意对照组，不得「修复」。
 
 ## 硬约束（违反任何一条 = 设计倒退，详见 AGENTS.md）
 
 1. **可信源边界**：`TrustedValues.register_from` 只收 `execute_result`；stream/display_data/error 永不入可信集。「方便起见把 print 也收进来」类改动都是方向性错误。
-2. **标定集纪律**：新增校验器能力必须**先加 case 再改实现**，保持 25/25 对称；改容差逻辑先心算 AGENTS.md 里的边界样本口径，再跑双 0% 测试。
+2. **标定集纪律**：新增校验器能力必须**先加 case 再改实现**，保持 30/30 对称；改容差逻辑先心算 AGENTS.md 里的边界样本口径，再跑双 0% 测试。
 3. **error 断 cell**：出错行后不执行、不入命名空间（对齐真实内核），不得改成跳过错误继续执行。
-4. **免费红线**：禁止一切付费 API；真模型只走 NVIDIA 免费托管 Nemotron 端点，key 仅环境变量读取，严禁写死或入库。
+4. **免费红线**：禁止一切付费 API；真模型只走核实过 $0 的端点（NVIDIA 免费托管 Nemotron，或 opencode zen 免费白名单 `llm.ZEN_FREE_MODELS`——付费 ID 构造期即拒），key 仅环境变量读取（`NVIDIA_API_KEY` / `OPENCODE_API_KEY`），严禁写死或入库。
 5. **离线确定性**：测试与 demo 无网络、无随机、无时间依赖；真内核/Docker 测试按环境自动 skip，不破坏离线路径；Fake 替身永远保留为默认路径（mock-first 双轨制）。
 6. **依赖纪律**：核心 deps 仅 typer/rich；集成依赖一律 optional extras（kernel/sandbox/pushdown）；新增依赖须在 commit message 说明理由。
 7. **提交纪律**：`git -c user.name="EthyleneC2H4" -c user.email="ethylene@users.noreply.github.com"`（全局 git 配置不同，勿直接 commit）；每 Phase 至少一个 commit；收工时更新 ROADMAP.md 勾选状态一并提交。
@@ -80,4 +81,4 @@ export NVIDIA_API_KEY=... && uv run datasage ask "..." --no-offline
 
 - Python ≥3.11，src 布局，uv 管理（`uv.lock` 入库）。
 - `data/synth_5000000.csv`（131MB 合成基准数据）已 gitignore，可由 `bench_duckdb.py` 再生。
-- v1.0 封版前的当前待办见 ROADMAP.md §9（真模型消融需 NVIDIA_API_KEY、标定集从真模型语料扩容）。
+- v1.0 封版前的当前待办见 ROADMAP.md §9（剩 README 终版核对 + `git tag v1.0`；§9.1 已全清）。
