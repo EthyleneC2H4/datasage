@@ -1,22 +1,20 @@
-<div align="center">
+# DataSage
 
-# 🧭 DataSage
+**English** · [简体中文](README.zh-CN.md) · [![CI](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml/badge.svg)](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml) · [MIT](LICENSE)
 
-**A sandboxed data-analysis agent where every number in the answer has provenance.**
+DataSage runs analyses in a sandbox and checks whether numbers in each answer can be traced to computed results.
 
-Trust as an *architecture constraint* — not a prompt convention.
+## Can a grounded answer still be wrong?
 
-[![CI](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml/badge.svg)](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-143%20passing-brightgreen)
-![Calibration](https://img.shields.io/badge/calibration-60%20cases%20%C2%B7%20dual%200%25-blueviolet)
+A yearly total can be computed correctly and still be the wrong answer to a monthly question. The [31-question evaluation](docs/eval_report.md) tracks answer accuracy and numerical provenance separately.
 
-**English** · [简体中文](README.zh-CN.md)
+| Experiment | Exact matches | Unsupported numbers |
+| --- | --- | --- |
+| Scripted agent, validation on | 31/31 | 0 |
+| Live model, validation off | 30/31 | 1 |
+| Live model, validation on | 29/31 | 0 |
 
-</div>
-
----
+One live episode failed with validation enabled. Run `uv run datasage demo` to explore the offline scripted experiment.
 
 ## Why DataSage
 

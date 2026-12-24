@@ -1,22 +1,20 @@
-<div align="center">
+# DataSage
 
-# 🧭 DataSage
+[English](README.md) · **简体中文** · [![CI](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml/badge.svg)](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml) · [MIT](LICENSE)
 
-**沙箱数据分析 Agent：让答案里的每个数字都有出处（grounded answers）。**
+DataSage 在沙箱中执行数据分析，并核对答案中的数字能否追溯到计算结果。
 
-把「可信」做成**架构约束**，而不是提示词约定。
+## 数字有出处，答案就一定正确吗？
 
-[![CI](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml/badge.svg)](https://github.com/EthyleneC2H4/datasage/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-143%20passing-brightgreen)
-![Calibration](https://img.shields.io/badge/calibration-60%20cases%20%C2%B7%20dual%200%25-blueviolet)
+例如，查询月度数据时误用了年度统计，即使每个数字都来自真实计算，口径依然会错。[31 道题的评测报告](docs/eval_report.md) 分别记录了答案匹配和数字来源。
 
-[English](README.md) · **简体中文**
+| 实验 | 答案完全匹配 | 无计算依据的数字 |
+| --- | --- | --- |
+| 脚本代理，开启校验 | 31/31 | 0 |
+| 真实模型，关闭校验 | 30/31 | 1 |
+| 真实模型，开启校验 | 29/31 | 0 |
 
-</div>
-
----
+开启校验的真实模型有 1 次任务失败。运行 `uv run datasage demo` 可以查看离线脚本实验。
 
 ## 为什么是这个项目
 
