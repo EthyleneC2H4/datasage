@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="228" viewBox="0 0 880 228" role="img" aria-labelledby="title desc">
+<title id="title">Answer accuracy and numerical provenance</title>
+<desc id="desc">With a live model, the validator removes the only unsupported number. Exact matches change from 30 to 29 of 31 questions.</desc>
+<rect x="0" y="0" width="880" height="228" rx="16" fill="#F5F8FB"/>
+<text x="30" y="39" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#17263A">Live model</text>
+<text x="850" y="38" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="500" text-anchor="end" fill="#495D75">31 questions per run</text>
+<line x1="30" y1="57" x2="850" y2="57" stroke="#CBD8E4" stroke-width="1"/>
+<text x="30" y="88" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start" fill="#495D75">Validator</text>
+<text x="203" y="88" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start" fill="#495D75">Exact answers</text>
+<text x="825" y="88" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end" fill="#495D75">Unsupported numbers</text>
+<text x="30" y="131" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#17263A">Off</text>
+<rect x="203" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="213.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="224" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="234.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="245" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="255.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="266" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="276.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="287" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="297.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="308" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="318.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="329" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="339.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="350" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="360.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="371" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="381.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="392" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="402.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="413" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="423.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="434" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="444.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="455" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="465.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="476" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="486.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="497" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="507.5" y="113" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="518" y="113" width="7.5" height="23" rx="2" fill="#CAD4E1"/>
+<text x="605" y="131" font-family="Menlo,Consolas,monospace" font-size="19" font-weight="500" text-anchor="end" fill="#17263A">30/31</text>
+<text x="819" y="132" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="700" text-anchor="end" fill="#9F4F1B">1</text>
+<text x="30" y="190" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="600" text-anchor="start" fill="#17263A">On</text>
+<rect x="203" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="213.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="224" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="234.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="245" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="255.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="266" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="276.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="287" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="297.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="308" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="318.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="329" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="339.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="350" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="360.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="371" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="381.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="392" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="402.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="413" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="423.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="434" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="444.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="455" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="465.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="476" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="486.5" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="497" y="172" width="7.5" height="23" rx="2" fill="#266AA8"/>
+<rect x="507.5" y="172" width="7.5" height="23" rx="2" fill="#CAD4E1"/>
+<rect x="518" y="172" width="7.5" height="23" rx="2" fill="#CAD4E1"/>
+<text x="605" y="190" font-family="Menlo,Consolas,monospace" font-size="19" font-weight="500" text-anchor="end" fill="#17263A">29/31</text>
+<text x="819" y="191" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="700" text-anchor="end" fill="#087567">0</text>
+</svg>
